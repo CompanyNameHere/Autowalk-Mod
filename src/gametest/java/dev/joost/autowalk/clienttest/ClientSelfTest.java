@@ -354,6 +354,8 @@ public final class ClientSelfTest {
         AutowalkClient.start(new Pos((f.x1() + f.x2()) / 2, f.y() + 1, (f.z1() + f.z2()) / 2), padIndex == course.pads.size() - 1 ? 1 : 0);
     }
 
+    private static int p4Late;
+
     private static void p4Teleport(MinecraftServer server, int padIndex) {
         var pad = course.pads.get(padIndex);
         var next = course.pads.get(Math.min(padIndex + 1, course.pads.size() - 1));
@@ -423,7 +425,13 @@ public final class ClientSelfTest {
         pkTicks++;
         p4Total++;
         if (p4Respawn > 0) { // waiting after a teleport, then walk on to the finish
+            // (a busy machine: the server's teleport can reach the client after the 20 ticks; those ticks do not count, nor as a fall)
+            if (p4Respawn == 1 && course.padAt(p.getX(), p.getY(), p.getZ()) != pkBest && p4Late++ < 200) {
+                p4Total--;
+                return;
+            }
             if (--p4Respawn == 0) {
+                p4Late = 0;
                 p4Goal = P4_AHEAD ? Math.min(pkBest + 4, n - 1) : n - 1;
                 p4Walk(p4Goal);
                 p4Spot = AutowalkClient.parkourJumps()[1];

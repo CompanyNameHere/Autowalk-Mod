@@ -590,6 +590,11 @@ final class BaritoneSession implements WalkSession {
         float fwd = in.forwardImpulse, left = in.leftImpulse;
         float view = p.getYRot();
         baritone.getLookBehavior().updateTarget(new baritone.api.utils.Rotation(view, p.getXRot()), false);
+        double moving = Math.hypot(p.getX() - brakeX, p.getZ() - brakeZ); // (last tick's displacement: the velocity field is friction-cut here)
+        // parkour: come down from a jump onto a small landing (an edge just ahead in the direction of travel) at speed and a player taps back
+        // to stop on it; Baritone runs on, and slid off a 1x1 pillar it had landed on at a sprint. Before anything else: when Baritone lets go
+        // of every key on landing (its path ended, or it is re-planning) the walker still slides (course 4 seed 3: 0.5 off a 1x1 pillar, fell)
+        if (dev.joost.autowalk.client.AutowalkConfig.parkour && landingBrake(p, in, view)) return;
         if (Math.abs(fwd) + Math.abs(left) < 0.01f) {
             jumpHold = 0;
             return;
@@ -602,7 +607,6 @@ final class BaritoneSession implements WalkSession {
         // ...and on a small platform a player turns first and then moves: Baritone setting off toward a gap at 90 degrees from a pillar
         // strafed the walker off its edge while the view was still turning (15 of 15 falls at one pillar)
         // (a jump is held only from near a stop: stopping one at the lip at a run turned it into a standing jump without sprint, too short)
-        double moving = Math.hypot(p.getX() - brakeX, p.getZ() - brakeZ);
         boolean turnFirst = in.jumping ? off > 12 && moving < 0.1 : off > 25 && dropAhead(p, heading);
         if (dev.joost.autowalk.client.AutowalkConfig.parkour && p.onGround() && turnFirst && jumpHold < 15) {
             jumpHold++;
@@ -613,35 +617,6 @@ final class BaritoneSession implements WalkSession {
             return;
         }
         if (!in.jumping) jumpHold = 0;
-        // parkour: come down from a jump onto a small landing (an edge just ahead in the direction of travel) at speed and a player taps back
-        // to stop on it; Baritone runs on, and slid off a 1x1 pillar it had landed on at a sprint
-        if (dev.joost.autowalk.client.AutowalkConfig.parkour) {
-            double vx = p.getX() - brakeX, vz = p.getZ() - brakeZ, sp = Math.hypot(vx, vz);
-            if (!p.onGround()) airborne = true;
-            else if (airborne) {
-                airborne = false;
-                if (sp > 0.12 && dropAhead(p, (float) Math.toDegrees(Math.atan2(-vx, vz)))) brakeTicks = 3;
-            }
-            if (brakeTicks > 0 && p.onGround()) {
-                brakeTicks = sp < 0.06 ? 0 : brakeTicks - 1;
-                if (brakeTicks > 0 || sp >= 0.06) {
-                    var back = new dev.joost.autowalk.core.Controls((float) Math.toDegrees(Math.atan2(vx, -vz)), true, false, false);
-                    in.forwardImpulse = back.forwardInput(view);
-                    in.leftImpulse = back.leftInput(view);
-                    in.jumping = false;
-                    in.up = in.forwardImpulse > 0.01f;
-                    in.down = in.forwardImpulse < -0.01f;
-                    in.left = in.leftImpulse > 0.01f;
-                    in.right = in.leftImpulse < -0.01f;
-                    p.setSprinting(false);
-                    brakeX = p.getX();
-                    brakeZ = p.getZ();
-                    return;
-                }
-            }
-            brakeX = p.getX();
-            brakeZ = p.getZ();
-        }
         var c = new dev.joost.autowalk.core.Controls(heading, true, in.jumping, false);
         in.forwardImpulse = c.forwardInput(view);
         in.leftImpulse = c.leftInput(view);
@@ -649,6 +624,31 @@ final class BaritoneSession implements WalkSession {
         in.down = in.forwardImpulse < -0.01f;
         in.left = in.leftImpulse > 0.01f;
         in.right = in.leftImpulse < -0.01f;
+    }
+
+    /** Parkour: back pressed for up to 3 ticks after landing at speed with an edge just ahead (see humanLook). True if it pressed the keys. */
+    private boolean landingBrake(LocalPlayer p, net.minecraft.client.player.Input in, float view) {
+        double vx = p.getX() - brakeX, vz = p.getZ() - brakeZ, sp = Math.hypot(vx, vz);
+        brakeX = p.getX();
+        brakeZ = p.getZ();
+        if (!p.onGround()) airborne = true;
+        else if (airborne) {
+            airborne = false;
+            if (sp > 0.12 && dropAhead(p, (float) Math.toDegrees(Math.atan2(-vx, vz)))) brakeTicks = 3;
+        }
+        if (brakeTicks <= 0 || !p.onGround()) return false;
+        brakeTicks = sp < 0.06 ? 0 : brakeTicks - 1;
+        if (brakeTicks <= 0 && sp < 0.06) return false;
+        var back = new dev.joost.autowalk.core.Controls((float) Math.toDegrees(Math.atan2(vx, -vz)), true, false, false);
+        in.forwardImpulse = back.forwardInput(view);
+        in.leftImpulse = back.leftInput(view);
+        in.jumping = false;
+        in.up = in.forwardImpulse > 0.01f;
+        in.down = in.forwardImpulse < -0.01f;
+        in.left = in.leftImpulse > 0.01f;
+        in.right = in.leftImpulse < -0.01f;
+        p.setSprinting(false);
+        return true;
     }
 
     @Override

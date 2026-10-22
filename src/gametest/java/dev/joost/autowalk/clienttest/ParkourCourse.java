@@ -43,6 +43,10 @@ final class ParkourCourse {
         this.x0 = x0;
         this.y0 = y0;
         this.z0 = z0;
+        if (level >= 7) {
+            neo();
+            return;
+        }
         if (level >= 6) {
             advanced2();
             return;
@@ -109,8 +113,7 @@ final class ParkourCourse {
 
     /**
      * Course 6, more advanced parkour: cobblestone wall posts (0.5 wide, 1.5 high), iron-bar posts (0.125 wide, 1 high), the top of an open
-     * trapdoor (a 3/16 edge), a gap under a low ceiling (top slabs: 0.7 of rise left), fence posts diagonally apart. (A neo, round a wall's
-     * end in the air, was tried and is not here: see CLAUDE.md.)
+     * trapdoor (a 3/16 edge), a gap under a low ceiling (top slabs: 0.7 of rise left), fence posts diagonally apart. (Neos: course 7.)
      */
     private void advanced2() {
         int y = y0, z = z0;
@@ -137,6 +140,28 @@ final class ParkourCourse {
         pads.add(new Pad(fx + 2, z + 2, fx + 2, z + 2, y, "fence post diagonally (2, 2)", "fence"));
         pads.add(new Pad(fx + 5, z + 1, fx + 7, z + 3, y, "stone off the post"));
         pads.set(pads.size() - 1, new Pad(fx + 5, z + 1, fx + 7, z + 3, y, "stone off the post (finish)"));
+    }
+
+    /**
+     * Course 7, neos: round the end of a wall in the air. A 1-wide run-up strip ends against a long wall (4 above the feet, 7 blocks long,
+     * reaching back the other way), its open end flush with the strip; the next strip starts right behind the wall. The walker runs along the
+     * strip, jumps, strafes out past the wall's end face and back in. Then the same round a second wall whose open end is on the other side
+     * (the other strafe). Then a 1x1 pad beside a 1x1 pillar 5 high with a 1x1 landing right behind it: a neo with no run-up (step to the
+     * pad's corner, a standing jump aimed out, strafe back in). A gap of 2 to the finish. No way round on foot, none over the walls.
+     */
+    private void neo() {
+        int y = y0, z = z0;
+        pads.add(new Pad(x0 - 6, z, x0, z, y, "start (run-up strip)"));
+        for (int zz = z - 6; zz <= z; zz++) // wall 1: its open end at z's +z face
+            for (int yy = y; yy <= y + 4; yy++) extras.add(new Object[] {new BlockPos(x0 + 1, yy, zz), Blocks.STONE_BRICKS.defaultBlockState()});
+        pads.add(new Pad(x0 + 2, z, x0 + 6, z, y, "neo round the +z end (strip behind the wall)"));
+        for (int zz = z; zz <= z + 6; zz++) // wall 2: its open end at z's -z face
+            for (int yy = y; yy <= y + 4; yy++) extras.add(new Object[] {new BlockPos(x0 + 7, yy, zz), Blocks.STONE_BRICKS.defaultBlockState()});
+        pads.add(new Pad(x0 + 8, z, x0 + 10, z, y, "neo round the -z end"));
+        pads.add(new Pad(x0 + 13, z, x0 + 13, z, y, "gap 2 onto a 1x1 beside a pillar"));
+        for (int yy = y; yy <= y + 4; yy++) extras.add(new Object[] {new BlockPos(x0 + 14, yy, z), Blocks.STONE_BRICKS.defaultBlockState()});
+        pads.add(new Pad(x0 + 15, z, x0 + 15, z, y, "neo from a 1x1 round a 1x1 pillar"));
+        pads.add(new Pad(x0 + 18, z - 1, x0 + 20, z + 1, y, "gap 2 (finish)"));
     }
 
     /**

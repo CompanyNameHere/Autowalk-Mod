@@ -33,6 +33,14 @@ final class AdvancedJump {
         return t;
     });
 
+    /** Weighing shortcuts gets its own thread: a real plan never waits behind one. */
+    private static final ExecutorService EVAL = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "autowalk-parkour-weigh");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
     private static Phase phase;
     private static CompletableFuture<MovePlanner.Plan> future;
     private static MovePlanner.Plan plan;
@@ -50,6 +58,17 @@ final class AdvancedJump {
     static int made, missed;
     private static Pos goal;
     private static int chain;
+    /**
+     * This run of jumps started as a shortcut off the path-finder's route (a big platform, not a course of small ones): the next landings are
+     * only ones walking would not reach, or only by a long way round (on open ground the planner never takes over).
+     */
+    private static boolean shortcutMode;
+    /** Working out a plan from where the walker will come to rest (it let go of the keys while walking): THINK waits for the standstill. */
+    private static boolean coasting;
+    /** Spots (feet block) where a relaxed search ran before handing back on a tiny platform (once each). */
+    private static final java.util.Set<Long> relaxedAt = new java.util.HashSet<>();
+    /** The relaxed search: landings not nearer the goal count too (on a pillar the path-finder walked off, a landing anywhere beats it). */
+    private static boolean relaxed;
 
     static boolean active() {
         return phase != null;
@@ -66,6 +85,7 @@ final class AdvancedJump {
         phase = null;
         future = null;
         nextFuture = null;
+        coasting = false;
     }
 
     /** The next jump, worked out while this one is in the air: from {@link #predicted}, the state the simulation says this one ends in. */
@@ -130,6 +150,8 @@ final class AdvancedJump {
             boolean top = false;
             for (double[] b : boxes) top |= Math.abs(b[4] - from.y) < 1e-4;
             if (!top) continue;
+            // ...with room to stand on it (a wall's bottom block has its top at the feet too: it joined the strip behind the wall to this one)
+            if (!room(shapes, c[0], y, c[1], from.y)) continue;
             seen.add(k);
             q.add(new int[] {c[0] + 1, c[1]});
             q.add(new int[] {c[0] - 1, c[1]});
@@ -137,6 +159,18 @@ final class AdvancedJump {
             q.add(new int[] {c[0], c[1] - 1});
         }
         return seen;
+    }
+
+    /** Nothing in the body's way standing on block (x, y, z)'s top at {@code feet} (a wall's or pillar's bottom block has a top there too). */
+    private static boolean room(McShapes shapes, int x, int y, int z, double feet) {
+        List<double[]> boxes = new java.util.ArrayList<>();
+        for (int yy = y + 1; yy <= y + 2; yy++) {
+            boxes.clear();
+            shapes.boxes(x, yy, z, boxes);
+            for (double[] b : boxes)
+                if (b[1] < feet + BodySim.HEIGHT - 1e-6 && b[4] > feet + 1e-6) return false;
+        }
+        return true;
     }
 
     /** The walker as the simulation sees it, from the real player (position, velocity, flags, the held-jump delay). */
@@ -147,6 +181,7 @@ final class AdvancedJump {
     /** Stuck and settled: look for an advanced jump toward the goal; true if one is being worked out. */
     static boolean start(LocalPlayer p, Pos goal) {
         routed = false;
+        shortcutMode = false;
         MovePlanner.turnStep = dev.joost.autowalk.core.MouseHand.degreesPerCount(Minecraft.getInstance().options.sensitivity().get());
         chain = 0;
         moves = 0;
@@ -162,6 +197,11 @@ final class AdvancedJump {
      * if not started; a landing the simulation finds no robust jump to is ruled out for the walk.
      */
     static boolean startToward(LocalPlayer p, Pos goal, int x, int y, int z) {
+        return startToward(p, goal, x, y, z, false);
+    }
+
+    /** {@code shortcut}: a whole-block shortcut off the path-finder's route (then the jumps go on as {@link #shortcutMode}, not along a route). */
+    static boolean startToward(LocalPlayer p, Pos goal, int x, int y, int z, boolean shortcut) {
         MovePlanner.turnStep = dev.joost.autowalk.core.MouseHand.degreesPerCount(Minecraft.getInstance().options.sensitivity().get());
         chain = 0;
         moves = 2; // no stepping about for a better spot: the route chose this one
@@ -170,9 +210,112 @@ final class AdvancedJump {
         hint = null;
         if (ok) {
             hinted = new int[] {x, y, z};
-            routed = true;
+            routed = !shortcut;
+            shortcutMode = shortcut;
         }
         return ok;
+    }
+
+    /** A shortcut being weighed on the worker thread (the walk goes on meanwhile): from which standstill, at which tick. */
+    private static CompletableFuture<MovePlanner.Shortcut> evalFuture;
+    private static BodySim evalFrom;
+    private static int evalClock, evalTick;
+
+    static boolean weighing() {
+        return evalFuture != null;
+    }
+
+    /**
+     * While the path-finder walks its route (a big platform: a course's pads joined by walkways, or open ground): every half second, weigh on
+     * the worker thread the jump that lands further along the route soonest, from where the walker would come to rest if it let go now
+     * ({@link MovePlanner#shortcut}). When one saves at least {@link MovePlanner#MIN_SAVED} ticks over walking the route there, let go of the
+     * keys and take it: worked out again for the exact standstill while the walker coasts to it. {@code route}: {x, feet y, z} points ahead.
+     * True if a jump is being started.
+     */
+    static boolean shortcut(LocalPlayer p, Pos goal, double[][] route, double speed) {
+        if (evalFuture != null) {
+            if (!evalFuture.isDone()) return false;
+            var sc = evalFuture.getNow(null);
+            evalFuture = null;
+            if (sc == null || p.tickCount - evalTick > 20) return false;
+            return takeShortcut(p, goal, route, speed, sc);
+        }
+        if (++evalClock < 2) return false; // (called every 5 ticks: weighed every 10; every other tick at the start of a walk)
+        evalClock = 0;
+        var lazy = new McShapes(p.level());
+        var rest = MovePlanner.coast(lazy, fromPlayer(p), 15);
+        if (rest == null) return false;
+        List<Double> rt = new java.util.ArrayList<>();
+        List<MovePlanner.Target> ts = MovePlanner.shortcutTargets(lazy, rest.body(), route, speed, rt);
+        if (ts.isEmpty()) return false;
+        final McShapes w = fetched(p.level(), rest.body().x, rest.body().y, rest.body().z);
+        final BodySim from = rest.body();
+        final double lost = rest.ticks() + 3;
+        evalFrom = from.copy();
+        evalTick = p.tickCount;
+        long t0 = System.nanoTime();
+        MovePlanner.turnStep = dev.joost.autowalk.core.MouseHand.degreesPerCount(Minecraft.getInstance().options.sensitivity().get());
+        evalFuture = CompletableFuture.supplyAsync(() -> {
+            var r = MovePlanner.shortcut(w, from, ts, rt, lost, 60_000_000L, true);
+            AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: weighed %d landings off the route in %.0f ms: %s", ts.size(), (System.nanoTime() - t0) / 1e6,
+                    r == null ? "no jump saves time" : "a jump to " + r.plan().target().bx() + "," + r.plan().target().by() + "," + r.plan().target().bz() + " saves " + Math.round(r.saved()) + " ticks"));
+            return r;
+        }, EVAL);
+        return false;
+    }
+
+    /** A shortcut was found worth it: let go, and work it out for where the walker comes to rest (ready at once if it stands there already). */
+    private static boolean takeShortcut(LocalPlayer p, Pos goal, double[][] route, double speed, MovePlanner.Shortcut sc) {
+        var lazy = new McShapes(p.level());
+        var rest = MovePlanner.coast(lazy, fromPlayer(p), 15);
+        if (rest == null) return false;
+        BodySim from = rest.body();
+        AdvancedJump.goal = goal;
+        chain = 0;
+        moves = 2; // no stepping about: the route goes on if this does not work
+        routed = false;
+        hinted = null;
+        shortcutMode = true;
+        ladder = false;
+        shapes = fetched(p.level(), from.x, from.y, from.z);
+        planFrom = from;
+        if (matches(from.copy(), evalFrom)) { // standing where it was weighed (the start of a walk): that plan
+            future = CompletableFuture.completedFuture(sc.plan());
+            lastTargets = List.of(sc.plan().target());
+        } else {
+            List<Double> all = new java.util.ArrayList<>();
+            List<MovePlanner.Target> found = MovePlanner.shortcutTargets(lazy, from, route, speed, all);
+            // the full search only on and round the landing the weighing chose (its box and those within 2 blocks, nearest first)
+            var won = sc.plan().target();
+            List<MovePlanner.Target> ts = new java.util.ArrayList<>();
+            List<Double> rt = new java.util.ArrayList<>();
+            Integer[] order = new Integer[found.size()];
+            for (int i = 0; i < order.length; i++) order[i] = i;
+            java.util.Arrays.sort(order, java.util.Comparator.comparingDouble(i -> Math.hypot(found.get(i).cx() - won.cx(), found.get(i).cz() - won.cz())));
+            for (int i : order) {
+                var t = found.get(i);
+                if (ts.size() >= 6 || Math.hypot(t.cx() - won.cx(), t.cz() - won.cz()) > 2 || Math.abs(t.top() - won.top()) > 0.01) continue;
+                ts.add(t);
+                rt.add(all.get(i));
+            }
+            if (ts.isEmpty()) return false;
+            lastTargets = ts;
+            final McShapes w = shapes;
+            final double lost = rest.ticks() + 3;
+            long t0 = System.nanoTime();
+            future = CompletableFuture.supplyAsync(() -> {
+                var r = MovePlanner.shortcut(w, from, ts, rt, lost, 400_000_000L);
+                AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: shortcut worked out for the standstill in %.0f ms: %s", (System.nanoTime() - t0) / 1e6,
+                        r == null ? "none after all" : "to " + r.plan().target().bx() + "," + r.plan().target().by() + "," + r.plan().target().bz() + ", saves " + Math.round(r.saved())));
+                return r == null ? null : r.plan();
+            }, POOL);
+        }
+        AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: shortcut by simulation to %d,%d,%d (saves %d ticks), stopping in %d ticks", sc.plan().target().bx(),
+                sc.plan().target().by(), sc.plan().target().bz(), Math.round(sc.saved()), rest.ticks()));
+        coasting = true;
+        phase = Phase.THINK;
+        ticks = 0;
+        return true;
     }
 
     /** The landing a running plan was hinted toward (ruled out if the simulation finds nothing), or null. */
@@ -183,6 +326,11 @@ final class AdvancedJump {
     /** A new walk. */
     static void reset() {
         visited.clear();
+        relaxedAt.clear();
+        shortcutMode = false;
+        if (evalFuture != null) evalFuture.cancel(true);
+        evalFuture = null;
+        evalClock = 1; // (the first call weighs at once: at the start of a walk the walker stands, and the plan is ready as it is)
         cancel();
     }
 
@@ -194,6 +342,7 @@ final class AdvancedJump {
 
     private static boolean begin(LocalPlayer p, Pos goal) {
         AdvancedJump.goal = goal;
+        coasting = false;
         var v0 = p.getDeltaMovement();
         if (Math.hypot(v0.x, v0.z) > 0.005 || !p.onGround()) return false; // planned from a standstill only (it keeps while worked out)
         shapes = fetched(p.level(), p.getX(), p.getY(), p.getZ());
@@ -209,7 +358,7 @@ final class AdvancedJump {
         final McShapes w = shapes;
         long t0 = System.nanoTime();
         future = CompletableFuture.supplyAsync(() -> {
-            var r = MovePlanner.plan(w, from, targets, ladderNear, 1_500_000_000L, goal.x() + 0.5, goal.z() + 0.5);
+            var r = MovePlanner.planInSteps(w, from, targets, ladderNear, 1_500_000_000L, goal.x() + 0.5, goal.z() + 0.5, true);
             AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: worked out %s in %.0f ms (%d landings)",
                     r == null ? "nothing" : "a jump to " + r.target().bx() + "," + r.target().by() + "," + r.target().bz() + " " + r.script() + " " + r.ticks() + " ticks",
                     (System.nanoTime() - t0) / 1e6, targets.size()));
@@ -232,7 +381,10 @@ final class AdvancedJump {
     private static List<MovePlanner.Target> landings(McShapes shapes, BodySim from, net.minecraft.world.level.Level unused) {
         int bx = Mth.floor(from.x), by = Mth.floor(from.y), bz = Mth.floor(from.z);
         double gx = goal.x() + 0.5, gz = goal.z() + 0.5, here = Math.hypot(gx - from.x, gz - from.z);
-        List<MovePlanner.Target> ts = new java.util.ArrayList<>(MovePlanner.targets(shapes, from, 7, 4, 6));
+        // (9 blocks: a run along a whole pad or beam and the jump; it is also what the block cache holds. With 7, a 4-gap from a 6-long beam was
+        // out of reach and the rougher whole-block jump took it: course 4 seed 3 #34, a miss)
+        List<MovePlanner.Target> ts = new java.util.ArrayList<>(MovePlanner.targets(shapes, from, 9, 4, 6));
+        int found = ts.size();
         // progress toward the goal, nearest steps first among those that get somewhere (a far landing is rarely the reachable one)
         // ...and not on the platform the walker stands on (it walks there: a hop to the far corner of a ladder wall's top left it where no jump worked)
         java.util.Set<Long> own = platform(shapes, from);
@@ -243,9 +395,15 @@ final class AdvancedJump {
             return ts.isEmpty() ? null : ts;
         }
         // nearer the goal by 0.8 at least (tried: any landing not yet stood on when none is nearer, for courses that wind away from the goal: the
-        // walker wandered, hopping round the finish pad instead of arriving; the whole-block route planner takes those stretches)
-        ts.removeIf(t -> here - Math.hypot(gx - t.cx(), gz - t.cz()) < 0.8 || (Math.abs(t.top() - from.y) < 1e-4 && own.contains(((long) t.bx() << 32) ^ (t.bz() & 0xffffffffL)))
+        // walker wandered, hopping round the finish pad instead of arriving; the whole-block route planner takes those stretches). Relaxed (on a
+        // tiny platform, before handing back to the path-finder): anywhere not more than 3 blocks further from the goal
+        final double nearer = relaxed ? -3 : 0.8;
+        ts.removeIf(t -> here - Math.hypot(gx - t.cx(), gz - t.cz()) < nearer || (Math.abs(t.top() - from.y) < 1e-4 && own.contains(((long) t.bx() << 32) ^ (t.bz() & 0xffffffffL)))
                 || visited.contains(blockKey(t)));
+        int toward = ts.size();
+        // a shortcut's run of jumps goes on only where walking would not get (or only by a way round 6+ blocks longer): never across open ground
+        if (shortcutMode && !ts.isEmpty()) ts = MovePlanner.notWalkable(MovePlanner.walkDistances(shapes, from, 9), from, ts, 6);
+        int far = ts.size();
         // likely quickest first: ~4 ticks a block to get there, 5 a block it leaves to the goal (by what it leaves alone the near ladder wall came
         // late, and the ladder searches ran out of time on the landings before it)
         ts.sort(java.util.Comparator.comparingDouble(t -> 4 * Math.hypot(t.cx() - from.x, t.cz() - from.z) + 5 * Math.hypot(gx - t.cx(), gz - t.cz())));
@@ -258,9 +416,14 @@ final class AdvancedJump {
                         break;
                     }
         ladder = lad;
-        // a jump rises 1.25: anything higher only by a ladder (the tops of a low ceiling's slabs filled the list and the gap under them was never tried)
-        if (!ladder) ts.removeIf(t -> t.top() > from.y + 1.6);
-        if (ts.size() > 20) ts = ts.subList(0, 20);
+        // a jump rises 1.25: anything higher only by a ladder (the tops of a low ceiling's slabs filled the list and the gap under them was never tried);
+        // and anything 2.25+ lower always costs health (course 3's down-3 finish: 10 landings searched for 1.5 s, the walker standing)
+        if (!ladder) ts.removeIf(t -> t.top() > from.y + 1.6 || t.top() < from.y - MovePlanner.MAX_FREE_DROP);
+        if (ts.isEmpty())
+            AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: no landing from %.2f,%.2f,%.2f: %d around, %d nearer the goal (%s), %d off the walk, 0 within a jump's height%s",
+                    from.x, from.y, from.z, found, toward, relaxed ? "relaxed" : "by 0.8", far, shortcutMode ? " (shortcut)" : ""));
+        int most = shortcutMode ? 12 : 20; // (a shortcut's landings are a big pad's tops: the nearest dozen say it all, and the search fits in the flight)
+        if (ts.size() > most) ts = ts.subList(0, most);
         return ts.isEmpty() ? null : ts;
     }
 
@@ -270,6 +433,11 @@ final class AdvancedJump {
         switch (phase) {
             case THINK -> {
                 if (!future.isDone()) return ticks < 80 || fail("no plan in time");
+                if (coasting) { // let go of the keys while walking: the plan is for where the walker comes to rest
+                    var v = p.getDeltaMovement();
+                    if (!(p.onGround() && Math.hypot(v.x, v.z) < 0.005) && ticks < 25) return true;
+                    coasting = false;
+                }
                 plan = future.getNow(null);
                 if (plan != null && !matches(fromPlayer(p), planFrom)) { // moved meanwhile (a jump from a different state drifted 0.85 and the next one missed)
                     var n = fromPlayer(p);
@@ -281,7 +449,7 @@ final class AdvancedJump {
                     return true;
                 }
                 if (plan == null) { // nothing from here: from another spot on this platform? (a player steps to a better take-off first)
-                    if (moves >= 2) return fail(null);
+                    if (moves >= 2) return relaxedBegin(p) || fail(null);
                     BodySim here = fromPlayer(p);
                     final List<MovePlanner.Target> targets = lastTargets;
                     final boolean ladderNear = ladder;
@@ -295,7 +463,7 @@ final class AdvancedJump {
             case SPOT -> {
                 if (!spotFuture.isDone()) return ticks < 80 || fail("no better spot in time");
                 spot = spotFuture.getNow(null);
-                if (spot == null) return fail("no spot on this platform works either");
+                if (spot == null) return relaxedBegin(p) || fail("no spot on this platform works either");
                 AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: stepping to %.1f,%.1f first", spot[0], spot[1]));
                 moves++;
                 phase = Phase.WALK;
@@ -305,7 +473,7 @@ final class AdvancedJump {
             case WALK -> { // walk over (keys in movementInput), settle, work it out again from there
                 AutowalkClient.lookAt(p, new Vec3(spot[0], p.getEyeY() - 1.2, spot[1]));
                 var v = p.getDeltaMovement();
-                still = Math.hypot(spot[0] - p.getX(), spot[1] - p.getZ()) < 0.35 && p.onGround() && Math.hypot(v.x, v.z) < 0.01 ? still + 1 : 0;
+                still = Math.hypot(spot[0] - p.getX(), spot[1] - p.getZ()) < 0.2 && p.onGround() && Math.hypot(v.x, v.z) < 0.01 ? still + 1 : 0;
                 if (still >= 3) return begin(p, goal) || fail("nothing from the new spot");
                 if (ticks > 100 || p.getY() < spotY - 1) return fail("never got to the spot");
             }
@@ -319,6 +487,14 @@ final class AdvancedJump {
                 if (runner.done()) {
                     made++;
                     AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: advanced jump made (%d ticks, drift from the simulation %.3f)", ticks, drift));
+                    // a shortcut's run of jumps on a big platform, nothing from where it lands: the path-finder goes on at once, no standing still
+                    // first (8 ticks a hand-back on course 3)
+                    if (shortcutMode && nextFuture != null && nextFuture.isDone() && nextFuture.getNow(null) == null) {
+                        nextFuture = null;
+                        AutowalkClient.debugLine("parkour: shortcut done, the path-finder walks on");
+                        phase = null;
+                        return false;
+                    }
                     // (the next one, if it was ready, took over in movementInput already)
                     if (nextFuture != null && !nextFuture.isDone()) nextFuture.cancel(true);
                     nextFuture = null;
@@ -344,7 +520,8 @@ final class AdvancedJump {
                     return false;
                 }
                 if (still >= 3) { // nothing ready on landing: work it out from the standstill; nothing to jump to = back to the path-finder
-                    if (begin(p, goal)) return true;
+                    if (begin(p, goal) || relaxedBegin(p)) return true;
+                    handingBack(p);
                     phase = null;
                     return false;
                 }
@@ -390,7 +567,7 @@ final class AdvancedJump {
         nextFuture = CompletableFuture.supplyAsync(() -> {
             List<MovePlanner.Target> ts = landings(w, from, null);
             if (ts == null) return null;
-            var r = MovePlanner.plan(w, from, ts, ladder, budget, g.x() + 0.5, g.z() + 0.5);
+            var r = MovePlanner.planInSteps(w, from, ts, ladder, budget, g.x() + 0.5, g.z() + 0.5, false);
             AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: next worked out in the air: %s (%.0f ms)",
                     r == null ? "nothing" : r.target().bx() + "," + r.target().by() + "," + r.target().bz() + " " + r.ticks() + " ticks", (System.nanoTime() - t0) / 1e6));
             return r;
@@ -407,24 +584,29 @@ final class AdvancedJump {
         List<double[]> boxes = new java.util.ArrayList<>();
         for (int x = bx - 3; x <= bx + 3; x++)
             for (int z = bz - 3; z <= bz + 3; z++) {
-                if (x == bx && z == bz) continue;
                 boxes.clear();
                 shapes.boxes(x, (int) Math.floor(here.y - 0.01), z, boxes);
                 boolean top = false;
                 for (double[] b : boxes) top |= Math.abs(b[4] - here.y) < 1e-6 && b[0] <= x + 0.2 && b[3] >= x + 0.8 && b[2] <= z + 0.2 && b[5] >= z + 0.8;
-                if (!top) continue;
-                // a straight walk there stays on the platform
-                double cx = x + 0.5, cz = z + 0.5, d = Math.hypot(cx - here.x, cz - here.z);
-                boolean ok = true;
-                for (double t = 0; t <= d && ok; t += 0.25) {
-                    double sx = here.x + (cx - here.x) * t / d, sz = here.z + (cz - here.z) * t / d;
-                    boxes.clear();
-                    shapes.boxes((int) Math.floor(sx), (int) Math.floor(here.y - 0.01), (int) Math.floor(sz), boxes);
-                    boolean under = false;
-                    for (double[] b : boxes) under |= Math.abs(b[4] - here.y) < 1e-6;
-                    ok = under;
+                // (and room to stand there: a spot on a pillar's footprint was offered beside a 1x1 pad, "never got to the spot" twice)
+                if (!top || !room(shapes, x, (int) Math.floor(here.y - 0.01), z, here.y)) continue;
+                // the block's centre, and a quarter block toward each side (a neo is run from the edge of a strip, beside the wall's end face)
+                for (double[] o : new double[][] {{0, 0}, {0.25, 0}, {-0.25, 0}, {0, 0.25}, {0, -0.25}}) {
+                    // a straight walk there stays on the platform
+                    double cx = x + 0.5 + o[0], cz = z + 0.5 + o[1], d = Math.hypot(cx - here.x, cz - here.z);
+                    if (d < 0.2) continue;
+                    boolean ok = true;
+                    // (from 0.3 on: standing on an edge the centre hangs over air, the body still on the block beside)
+                    for (double t = Math.min(0.3, d); t <= d && ok; t += 0.25) {
+                        double sx = here.x + (cx - here.x) * t / d, sz = here.z + (cz - here.z) * t / d;
+                        boxes.clear();
+                        shapes.boxes((int) Math.floor(sx), (int) Math.floor(here.y - 0.01), (int) Math.floor(sz), boxes);
+                        boolean under = false;
+                        for (double[] b : boxes) under |= Math.abs(b[4] - here.y) < 1e-6;
+                        ok = under && room(shapes, (int) Math.floor(sx), (int) Math.floor(here.y - 0.01), (int) Math.floor(sz), here.y);
+                    }
+                    if (ok) spots.add(new double[] {cx, cz, d});
                 }
-                if (ok) spots.add(new double[] {cx, cz, d});
             }
         spots.sort(java.util.Comparator.comparingDouble(a -> a[2]));
         long deadline = System.nanoTime() + 1_500_000_000L;
@@ -433,7 +615,8 @@ final class AdvancedJump {
             BodySim from = new BodySim(sp[0], here.y, sp[1], here.yaw);
             from.onGround = true;
             from.vy = -0.0784;
-            var pl = MovePlanner.plan(shapes, from, targets, ladderNear, Math.max(1, Math.min(150_000_000L, deadline - System.nanoTime())), goal.x() + 0.5, goal.z() + 0.5);
+            var pl = MovePlanner.plan(shapes, from, targets, ladderNear, Math.max(1, Math.min(150_000_000L, deadline - System.nanoTime())), goal.x() + 0.5, goal.z() + 0.5,
+                    MovePlanner.LONG_RUN);
             if (pl != null) {
                 spotY = here.y;
                 return sp;
@@ -442,8 +625,40 @@ final class AdvancedJump {
         return null;
     }
 
+    /** Tiny platforms (a pillar, a post): handing back there, the path-finder walked off one (course 4 seed 3, #10). */
+    static final int TINY = 4;
+
+    /**
+     * About to hand back to the path-finder while standing on a tiny platform: once per spot, look again for any landing not further from
+     * the goal than 3 blocks (not only nearer ones). True if a plan is being worked out.
+     */
+    private static boolean relaxedBegin(LocalPlayer p) {
+        if (routed || !p.onGround() || relaxed) return false;
+        var w = new McShapes(p.level());
+        BodySim from = fromPlayer(p);
+        if (platform(w, from).size() > TINY) return false;
+        long k = ((long) p.getBlockX() << 38) ^ ((long) (Mth.floor(p.getY() + 0.1) & 0xfff) << 26) ^ (p.getBlockZ() & 0x3ffffff);
+        if (!relaxedAt.add(k)) return false;
+        relaxed = true;
+        moves = 2; // no stepping about on a pillar
+        boolean ok;
+        try {
+            ok = goal != null && begin(p, goal);
+        } finally {
+            relaxed = false;
+        }
+        AutowalkClient.debugLine("parkour: on a tiny platform, " + (ok ? "looking for any landing first" : "no landing at all, handing back"));
+        return ok;
+    }
+
+    /** Debug: where the path-finder takes over (the platform's size). */
+    private static void handingBack(LocalPlayer p) {
+        AutowalkClient.debugLine("parkour: handing back on a platform of " + platform(new McShapes(p.level()), fromPlayer(p)).size() + " blocks");
+    }
+
     private static boolean fail(String why) {
         if (why != null) AutowalkClient.debugLine("parkour: " + why);
+        if (phase != null && hinted == null) handingBack(Minecraft.getInstance().player);
         if (hinted != null) { // the route's landing has no robust jump: not again this walk
             JumpAssist.ruleOut(hinted[0], hinted[1], hinted[2]);
             AutowalkClient.debugLine("parkour: no sure jump to the route's " + hinted[0] + "," + hinted[1] + "," + hinted[2] + ", ruled out");

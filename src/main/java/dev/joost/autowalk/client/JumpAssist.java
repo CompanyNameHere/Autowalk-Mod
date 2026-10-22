@@ -219,13 +219,17 @@ final class JumpAssist {
     static final boolean PLAN_ALL = !"false".equals(System.getProperty("autowalk.parkour.planall"));
     /** -Dautowalk.parkour.shortcuts=false: own jumps only when stuck (for A/B runs). */
     private static final boolean SHORTCUTS = !"false".equals(System.getProperty("autowalk.parkour.shortcuts"));
+    /** -Dautowalk.parkour.simshortcuts=false: shortcuts off the route by the whole-block model only (A/B). */
+    private static final boolean SIM_SHORTCUTS = !"false".equals(System.getProperty("autowalk.parkour.simshortcuts"));
 
     /**
      * While walking a planned route: a jump that is quicker than the route (across a gap the route walks round, diagonally where the
      * path-finder only jumps straight, down a block across a gap), never one that costs health. True if one starts.
      */
     static boolean maybeShortcut(Minecraft mc, LocalPlayer p, dev.joost.autowalk.backend.WalkSession s) {
-        if (!AutowalkConfig.parkour || !SHORTCUTS || jump != null || walkMisses >= 3 || (++shortcutClock % 5 != 0 && AutowalkClient.walkAge(p) >= 12)) return false;
+        // (every tick while a shortcut is being weighed: its answer is acted on at once, the walker moves on meanwhile)
+        if (!AutowalkConfig.parkour || !SHORTCUTS || jump != null || walkMisses >= 3
+                || (++shortcutClock % 5 != 0 && AutowalkClient.walkAge(p) >= 12 && !AdvancedJump.weighing())) return false;
         // standing still among fences, ladders, slabs (the start of a walk, Baritone thinking): our planner at once, before Baritone gets stuck
         // (at the very start of a walk too: with its path cached Baritone set off before the walker had stood still 3 ticks)
         var v = p.getDeltaMovement();
@@ -244,7 +248,7 @@ final class JumpAssist {
                 e -> e.isAlive() && e instanceof net.minecraft.world.entity.monster.Enemy).isEmpty()) return false; // no lining up with monsters about
         var route = new java.util.ArrayList<double[]>();
         double[] last = null;
-        for (int i = 1; i <= 30; i++) {
+        for (int i = 1; i <= 40; i++) {
             double[] q = s.pointAhead(p, i);
             if (q == null) break;
             if (last != null && last[0] == q[0] && last[1] == q[1] && last[2] == q[2]) break; // the end of what is planned
@@ -254,10 +258,17 @@ final class JumpAssist {
         if (route.size() < 3) return false;
         feetY = Mth.floor(p.getY() + 0.1);
         double speed = p.isSprinting() ? 0.28 : 0.216;
+        // a jump worked out by simulation that beats the route (course 3: walkways join every pad into one big platform, so the planner's
+        // small-platform rule never let it drive there); while one is being weighed the whole-block shortcut waits for its answer
+        if (PLAN_ALL && SIM_SHORTCUTS && AdvancedJump.shortcut(p, s.goal(), route.toArray(double[][]::new), speed)) {
+            shortcuts++;
+            return true;
+        }
+        if (AdvancedJump.weighing()) return false;
         var g = ground(p, true);
-        var sc = ParkourJump.shortcut(g, p.getX(), p.getZ(), feetY, route.toArray(double[][]::new), speed, 0.3);
+        var sc = ParkourJump.shortcut(g, p.getX(), p.getZ(), feetY, route.subList(0, Math.min(30, route.size())).toArray(double[][]::new), speed, 0.3);
         if (sc == null || lavaBelow(p, sc.jump())) return false;
-        begin(p, sc.jump(), "parkour: shortcut to %d,%d,%d (margin %.2f, saves " + Math.round(sc.saved()) + " ticks)");
+        begin(p, sc.jump(), "parkour: shortcut to %d,%d,%d (margin %.2f, saves " + Math.round(sc.saved()) + " ticks)", true);
         shortcuts++;
         return true;
     }
@@ -303,8 +314,12 @@ final class JumpAssist {
     }
 
     private static void begin(LocalPlayer p, ParkourJump.Jump j, String what) {
+        begin(p, j, what, false);
+    }
+
+    private static void begin(LocalPlayer p, ParkourJump.Jump j, String what, boolean shortcut) {
         // parkour courses: the whole-block planners choose where to land, the simulation works out the jump (theirs missed where it did not)
-        if (PLAN_ALL && AdvancedJump.startToward(p, routeGoal != null ? routeGoal : AutowalkClient.session().goal(), j.lx(), j.ly(), j.lz())) {
+        if (PLAN_ALL && AdvancedJump.startToward(p, shortcut ? AutowalkClient.session().goal() : routeGoal != null ? routeGoal : AutowalkClient.session().goal(), j.lx(), j.ly(), j.lz(), shortcut)) {
             AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, what, j.lx(), j.ly(), j.lz(), j.margin()) + ", by simulation");
             jump = null;
             return;

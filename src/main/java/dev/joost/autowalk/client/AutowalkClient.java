@@ -294,7 +294,8 @@ public final class AutowalkClient {
         if (mc.player != null) {
             mc.player.displayClientMessage(Msg.debug(msg), false);
         }
-        org.slf4j.LoggerFactory.getLogger("autowalk").info(msg);
+        var pl = mc.player;
+        org.slf4j.LoggerFactory.getLogger("autowalk").info(pl == null ? msg : msg + " @" + pl.tickCount); // (the log: when, for timelines)
     }
 
     @SubscribeEvent

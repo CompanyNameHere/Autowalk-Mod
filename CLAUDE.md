@@ -433,11 +433,9 @@ baseline was 25 falls, 2 "no path", 7 stalls per run (2380 ticks). So parkour mo
   - With no ladder near, no landing more than 1.6 above the feet: the tops of a low ceiling's slabs filled the candidate list (20 max).
 - Seen: it stood on the TOP of the side ladder (a real trick) instead of climbing on to the pillar; it hops along a fence line post by post (planned
   jumps) rather than walking it. Planning 15-60 ms for posts/slabs, 100-250 ms with ladders (1.5 s once before pruning the ladder keys).
-- **Neo (round the end of a wall in the air): NOT possible as tried.** Added mid-air strafing (swap side at a tick) and mouse flicks (45-135 deg over 3
-  ticks, whole counts), then took them out again: 0 landings in 194k simulated tries round a wall ending 0.56 out (landing 2 lower) and 0 in 382k round
-  a 1x1 pillar between 1x1 pads. Why: the pillar zeroes the forward speed until the body is round its corner, and air control (0.026 b/t^2) cannot
-  rebuild it (or turn a sideways take-off back) within one jump. A real neo probably needs pre-positioning to the pad's corner and a run-up along the
-  wall: a different script family, not started.
+- **Neo (round the end of a wall in the air): not possible from a 1x1 pad** (0 landings in 194k simulated tries round a wall ending 0.56 out, 0 in
+  382k round a 1x1 pillar between 1x1 pads: the pillar zeroes the forward speed until the body is round its corner, and air control, 0.026 b/t^2,
+  cannot rebuild it or turn the jump round within one jump). **Possible with a run-up toward the wall's end**: see "Neos" below (course 7).
 
 ### Parkour as quick as possible (2026-10-22): flow, planned turns, the planner on every course
 Finish-goal ticks (one goal, the real use), before -> now, every run 0 falls from our own jumps: course 1 ~210 -> 164-168 (-22%), course 2 ~310-350
@@ -468,6 +466,55 @@ What did it (each measured; per-obstacle CSVs and `parkour:` debug lines in `bui
 - Tried, no gain: robustness margins 0.3 deg / 0.015 (course 6 slower: riskier jumps then stops), flicks of 45 deg/tick, 4 or 6 ticks a block.
   Tried and reverted: landings not nearer the goal when none is (the walker wandered round the finish pad: timeouts).
 - Physics bounds left: a ladder climbs at 2.35 m/s (course 5's ladder is ~35 of its ~300 ticks); a level sprint-jump covers ~3.6 blocks in 12 ticks.
+
+### Planner follow-up (2026-10-22): shortcuts off the route, tiny platforms, neos
+Finish-goal ticks, before -> now (machine load 15-30 from other sessions while measuring, so plan times were 3-5x the usual): course 3 254-264
+-> 198-202 once warm (-23%; the first attempt after world load 217-234), course 7 (new, two neos) 164-220, courses 1/2/5/6 unchanged (163-170,
+216, 294-301, 166-176), course 4 seeds 1-4 1033-1061/801-837/997-1022/1043-1098 (was 1142-1159/873-1024/1050-1117/962-1119). Own misses 0
+except seed 3's known 4-gap (see the reach change below).
+- **Shortcuts by simulation** (`AdvancedJump.shortcut`, `MovePlanner.shortcutTargets/shortcut`; `-Dautowalk.parkour.simshortcuts=false` = off):
+  course 3's walkways join every pad into one big platform, so the small-platform rule never let the planner drive. Now, while Baritone walks
+  (every 10 ticks, conditions as the whole-block shortcuts), landings near Baritone's route (40 points ahead) that a jump could reach sooner than
+  walking the route there (`routeTicks`: along the route to the nearest point on the landing's level within 2 blocks) are weighed on their own
+  thread (`autowalk-parkour-weigh`, a real plan never waits behind it) by a COARSE search (straight aim, full flight, back 0/4: ~1 ms a landing,
+  not ~100), from where the walker would come to rest if it let go now (`MovePlanner.coast`, simulated). If one saves >= 20 ticks
+  (`MIN_SAVED`) after the stop: let go, and work the full search out for the predicted standstill while coasting (THINK waits for the stop);
+  standing at the start of a walk the weighed plan is used as is. Open ground: the cheap test (does the route wind round at all within 8 blocks)
+  finds nothing, and a winding route round a tree saves nothing (`MovePlannerShortcutTest`).
+- **Shortcut mode** (the run of jumps after such a shortcut, also after a whole-block shortcut handed to the simulation): the next landings must be
+  out of walking reach or 6+ blocks round (`MovePlanner.walkDistances` / `notWalkable`: 8-neighbour walk over standable tops, up 1 / down 3) - so
+  it never hops across open ground; nothing from a landing = Baritone goes on at once (no standing still first, 8 ticks a hand-back).
+- **Long run-ups and reach** (all plans): runs of up to 20 ticks (`MovePlanner.LONG_RUN`; a run that leaves the pad ends there, so small pads cost
+  nothing) and landings within 9 blocks (was 7: from course 3's pad 1 the next pad is 8 on, up 1 across 3, and only a run across the whole pad gets
+  there; from course 4 seed 3's 6-long beam the 4-gap pad was out of reach and the whole-block jump took it, margin 0.19, a miss).
+  Landings 2.25+ below the feet are dropped without a ladder (`MAX_FREE_DROP`: the jump's arc adds ~0.7, so they always hurt; course 3's down-3
+  finish ate 1.5 s of search with the walker standing).
+- **Search speed**: (1) one landing, no ladder: a run whose full flight (forward held) never gets the body over the landing's near edge while above
+  its top skips its other releases; (2) once a plan exists, a longer run-up that cannot beat it even with the shortest flight (6 ticks) stops the run
+  loop. A pad-to-pad run-up search: 2.1 s -> 0.18 s, same plan. Shortcut mode keeps the 12 best landings (a big pad's tops).
+- **Tiny platforms (course 4 seed 3, "fell at #10")**: Baritone's OWN jump landed on a 1x1 pillar at a sprint and then let go of every key (its path
+  had ended); the landing brake (back for up to 3 ticks) sat after `humanLook`'s "no keys: return", so it never braked and the walker slid 0.5 off.
+  Now `BaritoneSession.landingBrake` runs first. And before the planner hands back on a platform of <= 4 blocks (`AdvancedJump.TINY`) it looks
+  once more, relaxed: any landing not more than 3 blocks further from the goal (`relaxedBegin`); course 4 runs: used ~10 times a run, every
+  hand-back since on 6+ blocks (debug: "handing back on a platform of N blocks").
+- **`platform()` fix**: a wall's bottom block (top at the feet, stone on it) counted as floor and joined the strip behind a wall to the walker's own
+  platform (so its landings were skipped). Columns now need room for the body.
+- **Neos** (`Script.strafeIn/outUntil/inFrom`, `MovePlanner.blocked/searchNeo`, `MovePlannerNeoTest`): a scratch search over BodySim (2.3M
+  scripts, run-up strip toward a 1x1 pillar 3 high, landing right behind it) found 243 robust ones (aim +-0.6, start +-0.03), all of one shape:
+  aim 0-5 deg out past the face, strafe OUT for 0-4 air ticks, nothing, strafe IN from air tick 3-8 until the landing. So: when no straight jump to
+  a landing lands and the body's straight line to it is blocked, try aims 5-24 deg either side, strafe-in on the side back toward the line, out
+  until tick 1-5, in from 0-5 ticks later, back-steps up to 18 ticks (a neo needs ~3 blocks of run-up), full flight; flights that touch anything
+  in the air are dropped (wall-sliding would lean on vanilla's "minor horizontal collision" sprint rule, which BodySim does not model).
+  At most 3 landings and 400 ms a plan. A run that cannot reach the landing even without strafing skips its strafes.
+- **Course 7** (`-Pautowalk.parkour.course=7`, `ParkourCourse.neo`): a 1-wide run-up strip against a 7-long wall 4 above the feet, the next strip
+  right behind its open end; then the same round a second wall open on the other side (the other strafe key); gap 2 to the finish. No way round
+  or over. Result: 10 of 10 neos landed (5 runs), drift from the simulation 0.000-0.001, 164-220 ticks. The second neo is the slow part
+  (60-100 ticks): the first lands the walker on the strip's far edge, the in-air plan finds nothing from there, and the walker steps to a better
+  spot (`betterSpot` now tries points a quarter block toward each side, not only block centres, with long run-ups; its straight-walk check skips
+  the body's own overhang - standing on an edge, every spot was refused) - sometimes twice, because the walk stops within 0.2 and the neo needs its
+  start nearer than that.
+- Harness: `ClientSelfTest` waits (uncounted) for a late teleport before a course walk starts (under load the client was still at world spawn
+  at tick 21 and that counted as a fall at #1); the `autowalk` log lines end in " @<player tick>" for timelines.
 
 ### Long course (course 4) and what it taught (`-Pautowalk.parkour.course=4`)
 - `clienttest/ParkourCourse.generated`: seeded (`-Pautowalk.parkour.seed=`, `.length=` default 60) course of obstacles a player can make by the run-up they get: level gaps 1-4,
