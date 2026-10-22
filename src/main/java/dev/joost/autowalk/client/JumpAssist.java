@@ -118,7 +118,7 @@ final class JumpAssist {
         long here = key(p.getBlockX(), feetY, p.getBlockZ()) ^ ((long) goal.x() * 31 + goal.z());
         if (here != advTried && (AdvancedJump.advancedArea(p) || (PLAN_ALL && AdvancedJump.smallPlatform(p)))) {
             advTried = here;
-            if (AdvancedJump.start(p, goal)) return true;
+            if (AdvancedJump.start(p, goal)) return takenOver(p, "stuck");
         }
         var g = ground(p, false);
         // first a route through the platforms around (a chain of jumps, even one that starts away from the goal), worked out once per spot;
@@ -235,7 +235,7 @@ final class JumpAssist {
             long here = key(p.getBlockX(), feet, p.getBlockZ()) ^ ((long) s.goal().x() * 31 + s.goal().z());
             if (here != advTried && (AdvancedJump.advancedArea(p) || (PLAN_ALL && AdvancedJump.smallPlatform(p)))) {
                 advTried = here;
-                if (AdvancedJump.start(p, s.goal())) return true;
+                if (AdvancedJump.start(p, s.goal())) return takenOver(p, fresh ? "walk start" : "standing");
             }
         }
         if (!p.onGround() || p.isInWater() || p.isInLava() || p.getHealth() < 10 || AutowalkClient.careful()) return false;
@@ -263,6 +263,14 @@ final class JumpAssist {
     }
 
     static int shortcuts;
+    /** Times the simulation planner took over from the path-finder this run (counted by the world test). */
+    static int takeovers;
+
+    private static boolean takenOver(LocalPlayer p, String when) {
+        takeovers++;
+        AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: planner takes over (%s) at %.1f,%.1f,%.1f: %s", when, p.getX(), p.getY(), p.getZ(), AdvancedJump.why(p)));
+        return true;
+    }
 
     /** Lava (or fire) under the flight line: a slip there is not worth any time saved. */
     private static boolean lavaBelow(LocalPlayer p, ParkourJump.Jump j) {

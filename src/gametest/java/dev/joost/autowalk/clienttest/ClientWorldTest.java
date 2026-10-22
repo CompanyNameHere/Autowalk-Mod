@@ -205,6 +205,16 @@ public final class ClientWorldTest {
                     System.out.println("[autowalk-world] biome " + want + " found at " + spawn + " (" + found.getSecond().unwrapKey().map(k -> k.location().getPath()).orElse("?") + ")");
                 } else System.out.println("[autowalk-world] biome " + want + " not found near spawn");
             }
+            // -Dautowalk.structure=village: start at the nearest structure of that tag (villages: paths, fences, farmland, beds...)
+            String struct = System.getProperty("autowalk.structure", "");
+            if (!struct.isBlank()) {
+                var tag = net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.STRUCTURE, net.minecraft.resources.ResourceLocation.withDefaultNamespace(struct));
+                BlockPos at = level.findNearestMapStructure(tag, spawn, 100, false);
+                if (at != null) {
+                    spawn = groundPos(level, at.getX(), at.getZ());
+                    System.out.println("[autowalk-world] structure " + struct + " found at " + spawn);
+                } else System.out.println("[autowalk-world] structure " + struct + " not found near spawn");
+            }
             y = spawn.getY();
             ServerPlayer player = server.getPlayerList().getPlayers().get(0);
             player.teleportTo(level, spawn.getX() + 0.5, y, spawn.getZ() + 0.5, 0f, 0f);

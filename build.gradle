@@ -54,7 +54,7 @@ neoForge {
             systemProperty 'autowalk.mousecancel', '0'
             systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
             // overrides: -Pautowalk.seed=.. -Pautowalk.routes=4 -Pautowalk.distance=..
-            ['seed', 'routes', 'distance', 'timeout', 'tickRate', 'camera', 'wobble', 'follow', 'debug', 'backend', 'cinematic', 'cinematic.target', 'cinematic.shots', 'cinematic.seed', 'hudshot', 'boatroute', 'boat.from', 'wild', 'wild.night', 'wild.cycle', 'route', 'avoid', 'wild.timed', 'wild.land', 'wild.start', 'wild.afterdamage', 'digout', 'fast', 'wild.kit', 'jfr', 'biome', 'parkour', 'parkour.shortcuts'].each { k ->
+            ['seed', 'routes', 'distance', 'timeout', 'tickRate', 'camera', 'wobble', 'follow', 'debug', 'backend', 'cinematic', 'cinematic.target', 'cinematic.shots', 'cinematic.seed', 'hudshot', 'boatroute', 'boat.from', 'wild', 'wild.night', 'wild.cycle', 'route', 'avoid', 'wild.timed', 'wild.land', 'wild.start', 'wild.afterdamage', 'digout', 'fast', 'wild.kit', 'jfr', 'biome', 'parkour', 'parkour.shortcuts', 'parkour.planall', 'structure'].each { k ->
                 if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
             }
         }

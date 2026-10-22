@@ -90,6 +90,28 @@ final class AdvancedJump {
         return false;
     }
 
+    /** Why the planner took over here, for the debug line: the first odd block around, and the size of the platform stood on. */
+    static String why(LocalPlayer p) {
+        var level = p.level();
+        var c = new BlockPos.MutableBlockPos();
+        int bx = p.getBlockX(), by = p.getBlockY(), bz = p.getBlockZ();
+        String odd = "none";
+        for (int x = bx - 6; x <= bx + 6 && odd.equals("none"); x++)
+            for (int z = bz - 6; z <= bz + 6 && odd.equals("none"); z++)
+                for (int y = by - 3; y <= by + 3; y++) {
+                    var s = level.getBlockState(c.set(x, y, z));
+                    if (s.isAir()) continue;
+                    var shape = s.getCollisionShape(level, c);
+                    if (s.is(BlockTags.CLIMBABLE) || (!shape.isEmpty() && !net.minecraft.world.level.block.Block.isShapeFullBlock(shape))) {
+                        odd = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath() + "@" + x + "," + y + "," + z;
+                        break;
+                    }
+                }
+        var under = level.getBlockState(BlockPos.containing(p.getX(), p.getY() - 0.01, p.getZ()));
+        return "platform " + platform(new McShapes(level), fromPlayer(p)).size() + ", on " + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(under.getBlock()).getPath()
+                + ", odd " + odd;
+    }
+
     /** Standing on a platform of under 40 blocks (a parkour course's pad, not open ground): the planner jumps from here, Baritone walks open ground. */
     static boolean smallPlatform(LocalPlayer p) {
         var w = new McShapes(p.level());
