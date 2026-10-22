@@ -266,13 +266,14 @@ final class JumpAssist {
 
     /**
      * Nothing that needs the controls or makes a jump a gamble: not in water or lava, health 10 or more, no server setbacks, no fight, hunt, shield
-     * or meal, no monster within 10 (no lining up with monsters about). Own jumps start, and chains of them go on, only then (unless stuck).
+     * or meal, no monster within 10 (no lining up with monsters about) and no shooter within 24 (a stray 11 blocks off shot a walker that stood
+     * re-planning a jump on a mountain path from 14 health to 4). Own jumps start, and chains of them go on, only then (unless stuck).
      */
     static boolean calm(LocalPlayer p) {
         if (p.isInWater() || p.isInLava() || p.getHealth() < 10 || AutowalkClient.careful()) return false;
         if (AutoFight.active() || AutoFight.collecting() || AutoFight.hunting() || AutoShield.active() || AutoEat.busy()) return false;
-        return p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(10),
-                e -> e.isAlive() && e instanceof net.minecraft.world.entity.monster.Enemy).isEmpty();
+        return p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(24), e -> e.isAlive()
+                && e instanceof net.minecraft.world.entity.monster.Enemy && (e.distanceToSqr(p) < 100 || e instanceof net.minecraft.world.entity.monster.RangedAttackMob)).isEmpty();
     }
 
     /** A jump is being played (run-up, flight, landing): the shield, fight-back and meals wait (using an item slows the body mid-jump). */
