@@ -57,6 +57,7 @@ final class AutoEat {
         // Not while the boat is being put out or picked up (the hotbar is busy); rowing is fine, the pilot lets go meanwhile.
         if (AutoBoat.active() && AutoBoat.phase() != AutoBoat.Phase.ROW) return;
         if (AutoBed.active()) return;
+        if (JumpAssist.committed()) return; // mid-jump: eating slows the body (a meal started in the air landed a jump a block short)
         if (p.getHealth() <= EMERGENCY_HEALTH) { // badly hurt: a golden apple heals fast (regeneration + absorption), hungry or not
             for (int pass = 0; pass < 2; pass++) {
                 for (int slot = 0; slot < 36; slot++) {
@@ -71,7 +72,7 @@ final class AutoEat {
                 }
             }
         }
-        if (AutoFight.active() || AutoShield.active()) return; // (only the emergency apple above may interrupt a fight; a raised shield needs the hand)
+        if (AutoFight.active() || AutoShield.active() || JumpAssist.active()) return; // (only the emergency apple above may interrupt a fight; a raised shield needs the hand)
         if (p.hurtTime > 0 || p.tickCount - lastHurtTick < 60) { // being hit: a meal can wait, and the hands are needed
             if (p.hurtTime > 0) lastHurtTick = p.tickCount;
             return;
