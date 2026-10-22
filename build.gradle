@@ -1,0 +1,214 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+
+version = mod_version
+group = mod_group
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+sourceSets {
+    // In-game tests (NeoForge GameTest). Kept out of the shipped jar.
+    gametest
+}
+
+neoForge {
+    version = project.neo_version
+    addModdingDependenciesTo(sourceSets.gametest)
+
+    runs {
+        client {
+            client()
+            gameDirectory = file('run/client')
+            // macOS ARM SIGBUS in C2 JIT on MC lighting code.
+            jvmArguments.add '-XX:TieredStopAtLevel=1'
+            systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
+        }
+        clientSelfTest {
+            client()
+            gameDirectory = file('run/selftest')
+            jvmArguments.add '-XX:TieredStopAtLevel=1'
+            systemProperty 'autowalk.selftest', 'true'
+            systemProperty 'autowalk.mousecancel', '0'   // a hand resting on the mouse must not abort a test
+            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall'].each { k ->
+                if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
+            }
+            systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
+        }
+        clientWorldTest {
+            client()
+            gameDirectory = file('run/worldtest')
+            jvmArguments.add '-XX:TieredStopAtLevel=1'
+            systemProperty 'autowalk.worldtest', 'true'
+            // -Pautowalk.jfr=/abs/path.jfr: record a JFR CPU profile of the whole run (open with JDK Mission Control or `jfr print`)
+            if (project.hasProperty('autowalk.jfr')) jvmArguments.add "-XX:StartFlightRecording=filename=${project.property('autowalk.jfr')},settings=profile,dumponexit=true".toString()
+            systemProperty 'autowalk.mousecancel', '0'
+            systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
+            // overrides: -Pautowalk.seed=.. -Pautowalk.routes=4 -Pautowalk.distance=..
+            ['seed', 'routes', 'distance', 'timeout', 'tickRate', 'camera', 'wobble', 'follow', 'debug', 'backend', 'cinematic', 'cinematic.target', 'cinematic.shots', 'cinematic.seed', 'hudshot', 'boatroute', 'boat.from', 'wild', 'wild.night', 'wild.cycle', 'route', 'avoid', 'wild.timed', 'wild.land', 'wild.start', 'wild.afterdamage', 'digout', 'fast', 'wild.kit', 'jfr', 'biome', 'parkour', 'parkour.shortcuts'].each { k ->
+                if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
+            }
+        }
+        // `./gradlew runClientPlay` (or ./play.sh): you drive. Opens/creates the play world, windowed, normal sound.
+        clientPlay {
+            client()
+            gameDirectory = file('run/play')
+            jvmArguments.add '-XX:TieredStopAtLevel=1'
+            // -Pautowalk.server=host:port: skip the play world and join that server (e.g. the local Paper + GrimAC one in server/)
+            if (project.hasProperty('autowalk.server')) {
+                systemProperty 'autowalk.playworld', 'false'
+                programArguments.addAll('--quickPlayMultiplayer', project.property('autowalk.server').toString(), '--username', 'AutowalkTester')
+            } else {
+                systemProperty 'autowalk.playworld', 'true'
+                systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path // (unset on a server: settings save normally)
+            }
+            ['seed', 'backend', 'debug', 'cinematic', 'fast', 'joincmd'].each { k ->
+                if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
+            }
+        }
+        gameTestServer {
+            type = 'gameTestServer'
+            gameDirectory = file('run/gametest')
+            systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
+            systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.gametest
+        }
+    }
+}
+
+configurations {
+    gametestImplementation.extendsFrom implementation
+}
+
+dependencies {
+    // Baritone: the path-finding/walking backend. Compile against its API only; the standalone jar is loaded as a
+    // mod in dev runs (staged into run/*/mods, like a player would). Needs the *unoptimized* jar: the standalone one is
+    // ProGuard-obfuscated and does not expose baritone.api at runtime.
+    compileOnly files('libs/baritone-api-neoforge-1.11.3.jar')
+    // Baritone internals for one optional mixin (BaritoneWaterFallMixin: no deep falls into water); the same jar the dev runs load.
+    compileOnly files('libs/baritone-unoptimized-neoforge-1.11.3.jar')
+    gametestCompileOnly files('libs/baritone-api-neoforge-1.11.3.jar')
+    // World maps ("Autowalk here" in the right-click menu), both optional at runtime. Xaero has no API: compile against the mod itself.
+    // JourneyMap: its official API jar (bundled inside the JourneyMap jar, extracted into libs/, see libs/README.md).
+    compileOnly files('libs/xaeroworldmap-neoforge-1.21.1-1.47.0.jar', 'libs/journeymap-api-neoforge-2.0.0-1.21.1.jar')
+    gametestCompileOnly files('libs/xaeroworldmap-neoforge-1.21.1-1.47.0.jar', 'libs/journeymap-api-neoforge-2.0.0-1.21.1.jar')
+
+    gametestImplementation sourceSets.main.output
+
+    testImplementation platform('org.junit:junit-bom:5.11.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    // Always execute: verify.sh deletes build/verify/unit.jsonl first and needs it regenerated.
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+    }
+}
+
+tasks.withType(ProcessResources).configureEach {
+    var replaceProperties = [
+            mod_id           : mod_id,
+            mod_name         : mod_name,
+            mod_version      : mod_version,
+            mod_license      : mod_license,
+            mod_authors      : mod_authors,
+            mod_description  : mod_description,
+            minecraft_version: minecraft_version,
+            neo_version      : neo_version,
+    ]
+    inputs.properties replaceProperties
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand replaceProperties
+    }
+}
+
+// Fresh world + known-good options every client run: no stale saves, no onboarding screen,
+// and the game must keep ticking while it is not the focused window.
+def prepareClientDir = { String name ->
+    def dir = file("run/${name}")
+    delete(new File(dir, 'saves'))
+    dir.mkdirs()
+    new File(dir, 'options.txt').text = """onboardAccessibility:false
+pauseOnLostFocus:false
+tutorialStep:none
+renderDistance:4
+simulationDistance:4
+maxFps:60
+fullscreen:true
+soundCategory_music:0.0
+joinedFirstServer:true
+skipMultiplayerWarning:true
+narrator:0
+"""
+}
+tasks.register('prepareSelfTest') { doLast { prepareClientDir('selftest') } }
+tasks.register('prepareWorldTest') { doLast { prepareClientDir('worldtest') } }
+tasks.matching { it.name == 'runClientSelfTest' }.configureEach { dependsOn 'prepareSelfTest' }
+tasks.matching { it.name == 'runClientWorldTest' }.configureEach { dependsOn 'prepareWorldTest' }
+
+// Baritone is installed into each dev client's mods folder exactly as a player would install it.
+def stageBaritone = { String name ->
+    copy {
+        from 'libs/baritone-unoptimized-neoforge-1.11.3.jar'
+        into "run/${name}/mods"
+    }
+    delete "run/${name}/mods/baritone-standalone-neoforge-1.11.3.jar" // obfuscated: has no usable API
+}
+tasks.register('stageBaritone') {
+    doLast { ['client', 'selftest', 'worldtest', 'play'].each { stageBaritone(it) } }
+}
+// World maps go into the hand-driven clients; the self-test gets them only for the map test (-Pautowalk.maps=true), so the other tests
+// run without two extra mods.
+def mapJars = ['libs/xaeroworldmap-neoforge-1.21.1-1.47.0.jar', 'libs/journeymap-neoforge-1.21.1-6.0.9.jar']
+tasks.register('stageMaps') {
+    doLast {
+        ['client', 'play'].each { n -> copy { from mapJars; into "run/${n}/mods" } }
+        if (project.hasProperty('autowalk.maps')) copy { from mapJars; into 'run/selftest/mods' }
+        else mapJars.each { j -> delete "run/selftest/mods/${new File(j).name}" }
+    }
+}
+tasks.matching { it.name in ['runClient', 'runClientSelfTest', 'runClientPlay'] }.configureEach { dependsOn 'stageMaps' }
+tasks.matching { it.name in ['runClient', 'runClientSelfTest', 'runClientWorldTest', 'runClientPlay'] }.configureEach { dependsOn 'stageBaritone' }
+
+// The play client keeps its own options (created once, never overwritten): windowed, no onboarding screens, sound on.
+tasks.register('preparePlay') {
+    doLast {
+        def dir = file('run/play'); dir.mkdirs()
+        def f = new File(dir, 'options.txt')
+        if (!f.exists()) f.text = """pauseOnLostFocus:false
+onboardAccessibility:false
+tutorialStep:none
+joinedFirstServer:true
+skipMultiplayerWarning:true
+renderDistance:12
+simulationDistance:8
+narrator:0
+"""
+        // Always: a walk must keep going while you look at something else (Minecraft pauses on lost focus by default).
+        def lines = f.readLines().findAll { !it.startsWith('pauseOnLostFocus:') }
+        lines << 'pauseOnLostFocus:false'
+        f.text = lines.join('\n') + '\n'
+    }
+}
+tasks.matching { it.name == 'runClientPlay' }.configureEach { dependsOn 'preparePlay' }

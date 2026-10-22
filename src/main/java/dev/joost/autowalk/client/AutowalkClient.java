@@ -1,0 +1,1070 @@
+package dev.joost.autowalk.client;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import dev.joost.autowalk.Autowalk;
+import dev.joost.autowalk.backend.BaritoneLoader;
+import dev.joost.autowalk.backend.OwnSession;
+import dev.joost.autowalk.backend.WalkSession;
+import dev.joost.autowalk.core.MemoryView;
+import dev.joost.autowalk.core.Pos;
+import dev.joost.autowalk.core.TurnSmoother;
+import dev.joost.autowalk.core.WorldView;
+import dev.joost.autowalk.mc.McWorldView;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+
+/**
+ * Client glue: owns the active {@link WalkSession} (Baritone or our own planner), ticks it, reports progress and lets
+ * any real movement key press cancel the walk. Walking never depends on the camera.
+ */
+@EventBusSubscriber(modid = Autowalk.MOD_ID, value = Dist.CLIENT)
+public final class AutowalkClient {
+    private static final long VIEW_SEED = System.nanoTime();
+    private static final dev.joost.autowalk.core.HumanAim yawAim = new dev.joost.autowalk.core.HumanAim(VIEW_SEED, 2.0, 0.25);
+    private static final dev.joost.autowalk.core.HumanAim pitchAim = new dev.joost.autowalk.core.HumanAim(VIEW_SEED ^ 0x9E3779B97F4A7C15L, 1.5, 0.15);
+    private static double viewClock;
+
+    private static WalkSession session;
+    private static dev.joost.autowalk.core.Eta eta = new dev.joost.autowalk.core.Eta();
+    private static double startDistance = 1;
+    private static double remaining;
+    private static long arrivedAtNanos;
+
+    // After a walk ends: tread water if it ended afloat, and give everything back the moment the user touches an input.
+    private static boolean treadWater;
+    private static int dryTicks;
+    private static final dev.joost.autowalk.core.MouseCancel mouseWindow = new dev.joost.autowalk.core.MouseCancel(20);
+    private static double lastMouseX = Double.NaN, lastMouseY;
+    private static int eventsShown;
+    private static int debugTicks;
+    private static WalkSession.State lastReported = WalkSession.State.RUNNING;
+
+    private AutowalkClient() {}
+
+    /**
+     * On by default: while walking, the view glides toward where the route is heading a few steps ahead, the way a person looks where
+     * they are going. (Walking itself never depends on the camera.) {@link AutowalkConfig#follow}.
+     */
+    public static void setFollowView(boolean on) {
+        AutowalkConfig.follow = on;
+    }
+
+    public static boolean followView() {
+        return AutowalkConfig.follow;
+    }
+
+    /** Where the current walk is going, or null. */
+    static Pos currentGoal() {
+        WalkSession s = session;
+        return s == null ? null : s.goal();
+    }
+
+    /** Walk to {@code goal} (use {@link Pos#anyY} when only x/z are known). */
+    public static void start(Pos goal, int radius) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        start(new MemoryView(new McWorldView(mc.level)), goal, radius);
+    }
+
+    /** Test seam: walk with a custom (e.g. bounded) view of the world. Only our own planner uses the view. */
+    public static void start(WorldView view, Pos goal, int radius) {
+        stop();
+        AutoBoat.reset();
+        AutoBed.reset();
+        AutoArmor.reset();
+        AutoFight.reset();
+        AutoShield.reset();
+        ArrowDodge.reset();
+        SprintJumper.reset();
+        JumpAssist.reset();
+        setbacks.clear();
+        careful = false;
+        if (Minecraft.getInstance().player != null) walkStartTick = Minecraft.getInstance().player.tickCount;
+        if (Minecraft.getInstance().player != null) AutoShield.prepare(Minecraft.getInstance(), Minecraft.getInstance().player);
+        walkView = view;
+        walkRadius = radius;
+        session = newSession(view, goal, radius, true);
+        lastReported = WalkSession.State.RUNNING;
+        eta = new dev.joost.autowalk.core.Eta();
+        arrivedAtNanos = 0;
+        endNote = null;
+        treadWater = false;
+        mouseWindow.clear();
+        remaining = startDistance = Math.max(1, distanceToGoal(Minecraft.getInstance().player, goal));
+        eventsShown = 0;
+        debugTicks = 0;
+        if (AutowalkConfig.cinematic) CinematicCamera.start();
+        debug("started (" + session.backendName() + "): goal " + goal + ", radius " + radius);
+    }
+
+    private static WorldView walkView;
+    private static int walkRadius = 1;
+
+    private static WalkSession newSession(WorldView view, Pos goal, int radius, boolean chatty) {
+        AutowalkConfig.Backend wanted = AutowalkConfig.backend;
+        boolean useBaritone = wanted == AutowalkConfig.Backend.BARITONE
+                || (wanted == AutowalkConfig.Backend.AUTO && BaritoneLoader.available());
+        if (useBaritone && !BaritoneLoader.available()) {
+            if (chatty) notice("Baritone is not installed: using the built-in pathfinder");
+            useBaritone = false;
+        }
+        return useBaritone ? BaritoneLoader.create(goal, radius) : new OwnSession(view, goal, radius);
+    }
+
+    /** A boat trip is over: carry on walking to the same goal from wherever we landed (ETA and progress carry on too). */
+    private static void resumeAfterBoat() {
+        WalkSession old = session;
+        if (old == null) return;
+        old.stop();
+        session = newSession(walkView, old.goal(), walkRadius, false);
+        lastReported = WalkSession.State.RUNNING;
+        eventsShown = 0;
+        debug("walking on (" + session.backendName() + ")");
+    }
+
+    /** The boat reached a goal that lies on the water: the walk is over (a new path-finder session could not plan from a boat). */
+    private static void arrivedOnWater() {
+        WalkSession old = session;
+        if (old == null) return;
+        old.stop();
+        session = new dev.joost.autowalk.backend.FinishedSession(old, "on the water, still in the boat");
+        lastReported = WalkSession.State.RUNNING; // the next tick reports the arrival like any other
+    }
+
+    public static void stop() {
+        JumpAssist.cancel();
+        if (!sprintAllowed && BaritoneLoader.available()) BaritoneLoader.setSprint(true);
+        sprintAllowed = true;
+        AutoBoat.cancel();
+        AutoBed.cancel();
+        AutoEat.cancel();
+        AutoFight.reset();
+        AutoShield.reset();
+        if (session != null) session.stop();
+        session = null;
+        CinematicCamera.stop(); // taking over (key, mouse, stop button): the camera is yours again at once
+    }
+
+    /** True while a boat trip has taken over from the walk. */
+    public static boolean boating() {
+        return AutoBoat.active();
+    }
+
+    /** The active walk, or null. */
+    public static WalkSession session() {
+        return session;
+    }
+
+    private static double distanceToGoal(LocalPlayer p, Pos g) {
+        return p == null ? 0 : Math.hypot(p.getX() - (g.x() + 0.5), p.getZ() - (g.z() + 0.5));
+    }
+
+    /** The current ETA in seconds (NaN while still working it out). For tests and diagnostics. */
+    public static double etaSeconds() {
+        return eta.seconds();
+    }
+
+    public static double etaSpeedSeconds() { return eta.speedSeconds(); }
+
+    public static double etaPathSeconds() { return eta.pathSeconds(); }
+
+    /** What the corner pill should say right now, or null for nothing. */
+    private static final String JOIN_CMD = System.getProperty("autowalk.joincmd");
+
+    // ---- the server correcting the walk (anticheat setbacks) ----
+    private static final dev.joost.autowalk.core.SetbackMeter setbacks = new dev.joost.autowalk.core.SetbackMeter();
+    /** This walk moves plainly (no sprint-jumping): the server kept correcting it. */
+    private static boolean careful;
+
+    static boolean careful() {
+        return careful;
+    }
+
+    /** Called (render thread) whenever the server sets the player's position. */
+    public static void serverSetback() {
+        LocalPlayer p = Minecraft.getInstance().player;
+        WalkSession s = session;
+        if (p == null || s == null || s.state() != WalkSession.State.RUNNING) return;
+        debug("server corrected the position");
+        if (setbacks.record(p.tickCount) && !careful) {
+            careful = true;
+            notice("The server keeps correcting the walk: walking plainly");
+            debug("3 server corrections in 10 s: no sprint-jumping for the rest of this walk");
+        }
+    }
+
+    /** Human look: the rotation the server sees follows the human-aimed view (needs the follow view). {@code AUTOWALK_HUMANLOOK=0}: off (A/B). */
+    static boolean humanLook() {
+        return AutowalkConfig.follow && !"0".equals(System.getenv("AUTOWALK_HUMANLOOK"));
+    }
+
+    /** Where the view should turn instead of along the route this tick (the shield toward a shooter, a fight toward its target), or null. */
+    private static float[] lookOverride;
+    private static long lookOverrideTick = -1;
+
+    /** Called each tick by whatever needs to look somewhere: the follow view turns there like a person (reaction delay, smooth turn). */
+    static void lookAt(LocalPlayer p, net.minecraft.world.phys.Vec3 at) {
+        double dx = at.x - p.getX(), dy = at.y - p.getEyeY(), dz = at.z - p.getZ();
+        lookOverride = new float[] {(float) Math.toDegrees(Math.atan2(-dx, dz)), (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)))};
+        lookOverrideTick = p.tickCount;
+    }
+
+    /** Whether the view is close enough to where {@link #lookAt} asked (for blocking/hitting only once actually facing it). */
+    static boolean facing(LocalPlayer p, float toleranceDeg) {
+        return lookOverride != null && Math.abs(net.minecraft.util.Mth.wrapDegrees(p.getYRot() - lookOverride[0])) <= toleranceDeg
+                && Math.abs(p.getXRot() - lookOverride[1]) <= toleranceDeg * 1.5f;
+    }
+
+    /** Whether Baritone's in-world route line and goal pillar are currently allowed (starts "shown": Baritone's own default). */
+    private static boolean overlaysShown = true;
+    /** Food budget: whether Baritone may sprint right now. */
+    private static boolean sprintAllowed = true;
+    private static int budgetTicks;
+    private static String noticeText;
+    private static long noticeAt;
+
+    /** A short heads-up for the player ("couldn't place the boat"), drawn small above the hotbar instead of in chat. */
+    static void notice(String text) {
+        noticeText = text;
+        noticeAt = System.nanoTime();
+        debug(text);
+    }
+
+    /** For the backends (they live in another package). */
+    public static void noticeFromBackend(String text) {
+        notice(text);
+    }
+
+    public static String noticeText() {
+        return noticeText;
+    }
+
+    public static double noticeAgeSeconds() {
+        return (System.nanoTime() - noticeAt) / 1e9;
+    }
+
+    /** What the corner readout shows after a walk ends (instead of any chat text), and since when. */
+    public record EndNote(String text, int rgb, long atNanos) {}
+
+    private static EndNote endNote;
+
+    public static EndNote endNote() {
+        return endNote;
+    }
+
+    public record EtaView(String time, String distance, double progress, boolean arrived) {}
+
+    public static EtaView etaView() {
+        if (!AutowalkConfig.eta) return null;
+        WalkSession s = session;
+        if (s != null && (s.state() == WalkSession.State.RUNNING || AutoBoat.active() || AutoBed.active())) {
+            double progress = Math.max(0, Math.min(1, 1 - remaining / startDistance));
+            return new EtaView(dev.joost.autowalk.core.Eta.format(eta.seconds()), dev.joost.autowalk.core.Eta.formatDistance(remaining), progress, false);
+        }
+        if (arrivedAtNanos != 0 && System.nanoTime() - arrivedAtNanos < 4_000_000_000L) return new EtaView("arrived", "", 1, true);
+        return null;
+    }
+
+    /** Parkour mode's own jump is under way (tests). */
+    public static boolean parkourJumpActive() {
+        return JumpAssist.active();
+    }
+
+    /** Parkour mode's own jumps this game: {taken as shortcuts, landed, missed} (tests). */
+    public static int[] parkourJumps() {
+        return new int[] {JumpAssist.shortcuts, JumpAssist.jumps + AdvancedJump.made, JumpAssist.misses + AdvancedJump.missed};
+    }
+
+    static void debugLine(String msg) {
+        debug(msg);
+    }
+
+    private static void debug(String msg) {
+        if (!AutowalkConfig.debug) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            mc.player.displayClientMessage(Msg.debug(msg), false);
+        }
+        org.slf4j.LoggerFactory.getLogger("autowalk").info(msg);
+    }
+
+    @SubscribeEvent
+    static void onClientTick(ClientTickEvent.Pre event) {
+        long t0 = dev.joost.autowalk.core.PerfMeter.start();
+        try {
+            clientTick(event);
+        } finally {
+            dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.TICK, t0);
+        }
+    }
+
+    private static void clientTick(ClientTickEvent.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        AutowalkConfig.load();
+        if (mc.player != null) {
+            AutowalkScreen.tickPending(mc);
+            if (mc.screen == null) Keys.poll(mc);
+        }
+        LocalPlayer p = mc.player;
+        WalkSession s = session;
+        if (p == null || mc.level == null) return;
+        // -Dautowalk.joincmd="autowalk goto ~300 ~;...": typed 5 s after joining (testing on a server without a hand on the keyboard)
+        if (p.tickCount == 100 && JOIN_CMD != null) for (String c : JOIN_CMD.split(";")) if (!c.isBlank()) p.connection.sendCommand(c.trim());
+        boolean overlays = AutowalkConfig.showRoute && !CinematicCamera.active();
+        if (overlays != overlaysShown && BaritoneLoader.available()) { // Baritone's route line and goal pillar: off unless asked for
+            overlaysShown = overlays;
+            BaritoneLoader.setOverlays(overlays);
+        }
+        double mouse = mouseMovement(mc);
+        mouseWindow.push(mc.screen == null ? mouse : 0);
+        // A boat trip keeps the walk alive even when the pathfinder itself had given up (it is replaced after the crossing).
+        // Also while the pathfinder has just given up and we have not yet decided whether a boat gets us across instead.
+        boolean deciding = s != null && s.state() == WalkSession.State.FAILED && lastReported == WalkSession.State.RUNNING && AutowalkConfig.autoBoat;
+        boolean walking = s != null && (s.state() == WalkSession.State.RUNNING || AutoBoat.active() || AutoBed.active() || JumpAssist.active() || deciding);
+
+        if (!walking) {
+            // The walk is over: the closing orbit, the arrived pill and water-treading all end at once on any input.
+            if (postWalkEffectsActive() && userActive(mc, mouse)) releaseAfterWalk();
+            if (treadWater) { // stop treading once we are out of the water
+                dryTicks = p.isInWater() ? 0 : dryTicks + 1;
+                if (dryTicks > 40) treadWater = false;
+            }
+            if (s == null) return;
+        } else if (AutowalkConfig.keyCancel && manualInput(mc)) {
+            stop();
+            debug("cancelled (manual input)");
+            return;
+        } else if (mouseWindow.exceeds(AutowalkConfig.mouseCancelPx)) {
+            stop();
+            debug("cancelled (you moved the mouse)");
+            return;
+        }
+        { long t1 = dev.joost.autowalk.core.PerfMeter.start(); AutoEat.tick(mc, p, walking); dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.EAT, t1); }
+        if (walking && !AutoBoat.active() && !AutoBed.active()) {
+            long t1 = dev.joost.autowalk.core.PerfMeter.start();
+            AutoArmor.tick(mc, p);
+            if (s.state() == WalkSession.State.RUNNING) AutoShield.tick(mc, p);
+            if (s.state() == WalkSession.State.RUNNING && !AutoShield.active()) AutoFight.tick(mc, p); // a raised shield comes first
+            dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.FIGHT, t1);
+        } else if (AutoFight.active() || AutoShield.active()) {
+            AutoFight.reset();
+            AutoShield.reset();
+        }
+        if (walking && AutoBed.active()) {
+            if (!AutoBed.tick(mc, p)) resumeAfterBoat();
+            remaining = distanceToGoal(p, s.goal());
+            eta.update(mc.level.getGameTime() / 20.0, remaining, Double.NaN);
+            return;
+        }
+        if (walking && AutoBed.maybeStart(mc, p)) {
+            s.stop(); // Baritone lets go; a fresh session takes over after the night
+            return;
+        }
+        if (walking && AutoBoat.active()) {
+            // A boat trip has the controls; the walk waits and picks up again from the far shore.
+            if (AutoBoat.rowing(p)) AutoFight.tick(mc, p); // hit back from the boat; rowing waits while it fights
+            long tbt = dev.joost.autowalk.core.PerfMeter.start();
+            boolean rowing = AutoFight.active() || AutoBoat.tick(mc, p);
+            dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.BOAT, tbt);
+            if (!rowing) {
+                if (AutoBoat.takeArrivedOnWater()) arrivedOnWater(); else resumeAfterBoat();
+            }
+            remaining = distanceToGoal(p, s.goal());
+            eta.update(mc.level.getGameTime() / 20.0, remaining, Double.NaN);
+            return;
+        }
+        if (walking && AutowalkConfig.parkour) JumpAssist.observe(p);
+        if (walking && JumpAssist.active()) { // parkour mode: our own jump has the controls; the walk goes on from the landing
+            if (!JumpAssist.tick(mc, p)) resumeAfterBoat();
+            remaining = distanceToGoal(p, s.goal());
+            return;
+        }
+        if (walking && AutowalkConfig.parkour && (s.stuck() ? JumpAssist.maybeStart(mc, p, s.goal()) : JumpAssist.maybeShortcut(mc, p, s))) {
+            s.stop(); // the path-finder lets go; a fresh session takes over after the jump
+            return;
+        }
+        long tb = dev.joost.autowalk.core.PerfMeter.start();
+        boolean boatNow = walking && AutoBoat.maybeStart(mc, p, s);
+        dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.BOAT, tb);
+        if (boatNow) {
+            s.stop(); // Baritone lets go; a fresh session takes over after the crossing
+            return;
+        }
+        { long t1 = dev.joost.autowalk.core.PerfMeter.start(); s.clientTick(p); dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.SESSION, t1); }
+        if (walking && s.state() == WalkSession.State.FAILED && AutowalkConfig.autoBoat) {
+            if (AutoEat.busy()) return; // finish the meal first: the boat needs the hotbar
+            if (AutoBoat.maybeStartDirect(mc, p, s.goal())) {
+                s.stop();
+                return;
+            }
+        }
+        if (s.state() == WalkSession.State.RUNNING && BaritoneLoader.available() && ++budgetTicks % 20 == 0) {
+            boolean threat = !mc.level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(12, 6, 12),
+                    e -> e instanceof net.minecraft.world.entity.monster.Enemy && e.isAlive()).isEmpty();
+            boolean sprint = !AutowalkConfig.saveFood || AutowalkConfig.fast || dev.joost.autowalk.core.FoodBudget.canSprint(p.getFoodData().getFoodLevel(),
+                    p.getFoodData().getSaturationLevel(), AutoEat.carriedFood(p), remaining, threat, AutowalkConfig.fast);
+            if (sprint != sprintAllowed) {
+                sprintAllowed = sprint;
+                BaritoneLoader.setSprint(sprint);
+                debug(sprint ? "food budget: sprinting" + (threat ? " (monster close)" : "") : "food budget: walking to save food");
+            }
+        }
+        if (s.state() == WalkSession.State.RUNNING) {
+            remaining = distanceToGoal(p, s.goal());
+            eta.update(mc.level.getGameTime() / 20.0, remaining, s.estimatedSeconds());
+        }
+
+        if (AutowalkConfig.debug) {
+            var ev = s.events();
+            while (eventsShown < ev.size()) debug(ev.get(eventsShown++));
+            if (++debugTicks % 100 == 0 && s.state() == WalkSession.State.RUNNING) debug(s.progress(p) + (AutowalkConfig.fast ? " | " + SprintJumper.jumps + " sprint-jumps" : ""));
+        }
+        if (s.state() != lastReported) {
+            lastReported = s.state();
+            if (s.state() != WalkSession.State.RUNNING) {
+                CinematicCamera.walkEnded();
+                if (s.state() == WalkSession.State.ARRIVED) {
+                    arrivedAtNanos = System.nanoTime();
+                    endNote = new EndNote("Arrived", 0x55FF55, arrivedAtNanos);
+                } else if (s.state() == WalkSession.State.FAILED) {
+                    endNote = new EndNote("Couldn't find a way", 0xFF7777, System.nanoTime());
+                }
+                treadWater = true; // if we ended afloat, keep jumping so we neither sink nor drown
+                dryTicks = 0;
+            }
+            debug(s.state() + (s.detail().isEmpty() ? "" : ": " + s.detail())); // the corner readout says it; chat stays quiet
+        }
+    }
+
+    /** Pixels the mouse moved since last tick. */
+    private static double mouseMovement(Minecraft mc) {
+        double x = mc.mouseHandler.xpos(), y = mc.mouseHandler.ypos();
+        double d = Double.isNaN(lastMouseX) ? 0 : Math.hypot(x - lastMouseX, y - lastMouseY);
+        lastMouseX = x;
+        lastMouseY = y;
+        return d;
+    }
+
+    /** True while something we started after the walk is still showing (so it can be released on input). */
+    public static boolean postWalkEffectsActive() {
+        return CinematicCamera.active() || treadWater || arrivedAtNanos != 0;
+    }
+
+    /** After arriving, any real input counts: keys, jump, mouse buttons, a screen opening, or the mouse moving at all. */
+    private static boolean userActive(Minecraft mc, double mousePx) {
+        var o = mc.options;
+        return manualInput(mc) || o.keyJump.isDown() || o.keyAttack.isDown() || (o.keyUse.isDown() && !AutoEat.holdingUse()) || o.keySprint.isDown()
+                || mc.screen != null || mousePx > 8 || mouseWindow.recent() > 40;
+    }
+
+    private static void releaseAfterWalk() {
+        CinematicCamera.stop();
+        treadWater = false;
+        arrivedAtNanos = 0;
+        mouseWindow.clear();
+        // the corner readout fades by itself; "arrived" is cut short only by a real input
+    }
+
+    /** Real keyboard movement keys cancel the walk. */
+    static boolean manualInput(Minecraft mc) {
+        var o = mc.options;
+        return o.keyUp.isDown() || o.keyDown.isDown() || o.keyLeft.isDown() || o.keyRight.isDown() || o.keyShift.isDown();
+    }
+
+    /**
+     * The view turns toward where the route is heading a few steps ahead, the way a person aims: a reaction delay, then a bell-shaped
+     * movement (slow start, fast middle, soft landing) that may end slightly off and gets tidied by small corrections ({@link
+     * dev.joost.autowalk.core.HumanAim}). Stepped every rendered frame, from where the view is right now: so a nudge of the mouse is gently pulled back (the view fights small movements), and only a deliberate big move
+     * (see mousecancel) hands control back.
+     */
+    @SubscribeEvent
+    static void onFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        long t0 = dev.joost.autowalk.core.PerfMeter.start();
+        try {
+            frame(event);
+        } finally {
+            dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.FRAME, t0);
+        }
+    }
+
+    private static double nextGlance = Double.NaN, glanceUntil;
+    private static float glanceYaw;
+    private static final java.util.Random glanceRng = new java.util.Random(VIEW_SEED ^ 0x2545F4914F6CDD1DL);
+
+    /** Player tick when the current walk started (the view flicks toward the way in its first second). */
+    private static int walkStartTick = -1000;
+
+    /** Ticks since this walk was started. */
+    static int walkAge(LocalPlayer p) {
+        return p.tickCount - walkStartTick;
+    }
+    private static boolean tightCached;
+    private static int tightTick = -1;
+
+    /** Something that hurts to touch within 2 blocks of the feet (re-checked every 4 ticks). */
+    private static boolean tight(LocalPlayer p) {
+        if (p.tickCount - tightTick < 4 && tightTick >= 0) return tightCached;
+        tightTick = p.tickCount;
+        var view = new dev.joost.autowalk.mc.McWorldView(p.level());
+        int x0 = p.getBlockX(), y0 = p.getBlockY(), z0 = p.getBlockZ();
+        tightCached = false;
+        for (int dx = -2; dx <= 2 && !tightCached; dx++)
+            for (int dz = -2; dz <= 2 && !tightCached; dz++)
+                for (int dy = -1; dy <= 1; dy++) {
+                    var c = view.at(x0 + dx, y0 + dy, z0 + dz);
+                    if (c == dev.joost.autowalk.core.Cell.CONTACT || c == dev.joost.autowalk.core.Cell.HAZARD) {
+                        tightCached = true;
+                        break;
+                    }
+                }
+        return tightCached;
+    }
+
+    private static void frame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer p = mc.player;
+        WalkSession s = session;
+        if (!AutowalkConfig.follow || s == null || p == null || mc.level == null || mc.isPaused() || mc.screen != null || ((AutoBoat.active() || AutoBed.active()) && !(AutoFight.active() && humanLook())) || ((AutoFight.active() || AutoShield.active()) && !humanLook())) {
+            yawAim.reset();
+            pitchAim.reset();
+            mouseHand.reset();
+            return;
+        }
+        if (AdvancedJump.frozen()) return; // an advanced jump's script was worked out for exactly this yaw: the mouse rests
+        boolean override = lookOverride != null && p.tickCount - lookOverrideTick <= 1;
+        // Tight, thorny spot (berry bushes, cactus, magma, lava within 2 blocks): look exactly where the next step goes, as a person would,
+        // so plain W moves precisely. Looking 8 steps ahead there turned the needed direction into a diagonal key press and the walker
+        // brushed berry bushes in the marathon's maze (6 hits).
+        // (parkour mode: always, a jump's boost goes where the player LOOKS, so the eyes stay on the next block like a parkour player's)
+        float precise = !override && (AutowalkConfig.parkour || tight(p)) ? s.intendedYaw(p) : Float.NaN;
+        // Parkour, and Baritone has no direction of its own this moment (centring on a 1-block pillar): hold the mouse still. Its small
+        // corrections are keys relative to the CURRENT view; a view still turning down the path under them walked a walker off a pillar.
+        // ...but only while centring: if the route's next steps lead on (the next jump), look there instead (holding still regardless sent the
+        // last jump off the turn in the old direction: 3 of 20 finished).
+        float nearYaw = Float.NaN;
+        if (!override && AutowalkConfig.parkour && Float.isNaN(precise)) {
+            double[] n2 = s.pointAhead(p, 2);
+            if (n2 != null && Math.hypot(n2[0] - p.getX(), n2[2] - p.getZ()) > 1.0)
+                nearYaw = (float) Math.toDegrees(Math.atan2(-(n2[0] - p.getX()), n2[2] - p.getZ()));
+            else nearYaw = p.getYRot(); // centring on the block: hold the mouse still
+            precise = nearYaw;
+        }
+        float wanted = override ? lookOverride[0] : !Float.isNaN(precise) ? precise : s.heading(p);
+        // A flick, not a calm look, for: something to face, a tight step, a big new direction (over 60 degrees), or the first second of a
+        // walk (a person setting off flicks the mouse toward where they go; a calm 1.3 s turn there cost the start of every walk ~8 ticks).
+        boolean flick = override || !Float.isNaN(precise) || (!Float.isNaN(wanted) && Math.abs(net.minecraft.util.Mth.wrapDegrees(wanted - p.getYRot())) > 60)
+                || p.tickCount - walkStartTick < 20;
+        yawAim.setQuick(flick);
+        pitchAim.setQuick(override);
+        float heading = wanted;
+        // Now and then a glance aside, as people do when walking: at a nearby animal, or just at the scenery, then back. Only on calm, straight
+        // going (nothing to face, no tight step, the view already settled on the way), never in a boat or a fight.
+        if (!override && Float.isNaN(precise) && !Float.isNaN(heading)) {
+            if (Double.isNaN(nextGlance)) nextGlance = viewClock + 12 + glanceRng.nextDouble() * 18;
+            boolean settled = Math.abs(net.minecraft.util.Mth.wrapDegrees(heading - p.getYRot())) < 10;
+            if (glanceUntil > viewClock) {
+                heading = glanceYaw;
+            } else if (viewClock >= nextGlance && settled) {
+                var near = mc.level.getEntitiesOfClass(net.minecraft.world.entity.animal.Animal.class, p.getBoundingBox().inflate(24),
+                        e -> Math.abs(net.minecraft.util.Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-(e.getX() - p.getX()), e.getZ() - p.getZ())) - p.getYRot())) < 100);
+                glanceYaw = near.isEmpty() ? heading + (glanceRng.nextBoolean() ? 1 : -1) * (25 + glanceRng.nextFloat() * 30)
+                        : (float) Math.toDegrees(Math.atan2(-(near.get(0).getX() - p.getX()), near.get(0).getZ() - p.getZ()));
+                glanceUntil = viewClock + 0.8 + glanceRng.nextDouble() * 1.0;
+                nextGlance = glanceUntil + 12 + glanceRng.nextDouble() * 18;
+                heading = glanceYaw;
+            }
+        }
+        if (Float.isNaN(heading)) return; // not moving: leave the view alone
+        viewClock += Math.min(0.1, event.getPartialTick().getRealtimeDeltaTicks() / 20.0);
+        double yaw = yawAim.update(viewClock, p.getYRot(), heading);
+        // like a person walking: gaze slightly below the horizon on the level, up the stairs going up, down the slope going down
+        double[] ahead = s.pointAhead(p, AutowalkConfig.lookAheadNodes);
+        double pitchTarget = override ? lookOverride[1] : ahead == null ? dev.joost.autowalk.core.LookPitch.LEVEL
+                : dev.joost.autowalk.core.LookPitch.toward(p.getEyeY(), ahead[1], Math.hypot(ahead[0] - p.getX(), ahead[2] - p.getZ()));
+        double pitch = pitchAim.update(viewClock, p.getXRot(), pitchTarget);
+        // Moved like a hand on a mouse: whole mouse counts through the same turn() the game's mouse handler uses (so every rotation is a
+        // multiple of the sensitivity step, with a slight wrist arc on sideways sweeps), never set directly.
+        double step = dev.joost.autowalk.core.MouseHand.degreesPerCount(mc.options.sensitivity().get());
+        int[] c = mouseHand.counts(net.minecraft.util.Mth.wrapDegrees(yaw - p.getYRot()), pitch - p.getXRot(), step);
+        if (c[0] != 0 || c[1] != 0) p.turn(c[0] * step / 0.15, c[1] * step / 0.15);
+    }
+
+    private static final dev.joost.autowalk.core.MouseHand mouseHand = new dev.joost.autowalk.core.MouseHand(VIEW_SEED ^ 0x5DEECE66DL);
+
+    @SubscribeEvent
+    static void onMovementInput(MovementInputUpdateEvent event) {
+        long t0 = dev.joost.autowalk.core.PerfMeter.start();
+        try {
+            movementInput(event);
+        } finally {
+            dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.INPUT, t0);
+        }
+    }
+
+    private static void movementInput(MovementInputUpdateEvent event) {
+        WalkSession s = session;
+        if (s != null && AutoBed.active()) {
+            AutoBed.movementInput(event.getInput(), (LocalPlayer) event.getEntity());
+        } else if (s != null && JumpAssist.active()) {
+            s.holdLook((LocalPlayer) event.getEntity());
+            JumpAssist.movementInput(event.getInput(), (LocalPlayer) event.getEntity());
+        } else if (s != null && AutoBoat.active()) {
+            AutoBoat.movementInput(event.getInput(), (LocalPlayer) event.getEntity());
+            if (AutoFight.active()) AutoFight.movementInput(event.getInput(), (LocalPlayer) event.getEntity());
+        } else if (s != null && s.state() == WalkSession.State.RUNNING) {
+            s.movementInput(event);
+            if (humanLook()) s.humanLook(event); // server-side rotation = the human-aimed view, Baritone's keys re-expressed relative to it
+            AutoFight.movementInput(event.getInput(), (LocalPlayer) event.getEntity()); // (its own keys are relative to the view already)
+            if (AutoShield.active() && !humanLook()) AutoShield.movementInput(event.getInput(), (LocalPlayer) event.getEntity(), s);
+            else if (!AutoFight.active() && !AutoShield.active()) ArrowDodge.apply(Minecraft.getInstance(), (LocalPlayer) event.getEntity(), event.getInput());
+            // Never stand on the bottom: with the eyes under water and nothing pressing jump (the path-finder gave up and is retrying), swim up.
+            // Two 5000-block runs drowned at the same spot, standing on stone 2 blocks under the surface while Baritone found "no path".
+            // And in water with no path being followed, keep to the surface (as holding space does): Baritone plans swimming only from the surface,
+            // so each retry started at the bottom of a 2-deep pool failed at once ("no path", 330 blocks short).
+            if ((event.getEntity().isUnderWater() || (event.getEntity().isInWater() && !s.pathing())) && !event.getInput().jumping) event.getInput().jumping = true;
+            if (!careful && !AutoFight.active() && !AutoFight.collecting() && !AutoFight.hunting() && !AutoShield.active()) { long t1 = dev.joost.autowalk.core.PerfMeter.start(); SprintJumper.apply((LocalPlayer) event.getEntity(), event.getInput(), s); dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.JUMP, t1); }
+        } else if (treadWater && event.getEntity().isInWater()) {
+            event.getInput().jumping = true; // arrived in water: keep jumping to stay afloat until the user takes over
+        }
+        if (s != null) asKeys(event.getInput(), (LocalPlayer) event.getEntity());
+        if (SimCheck.ON) {
+            if (s != null) SimCheck.step((LocalPlayer) event.getEntity(), event.getInput());
+            else SimCheck.forget();
+        }
+    }
+
+    /** -Dautowalk.simcheck: how well the movement simulation predicted the walk (tests). */
+    public static String simCheck() {
+        return SimCheck.summary();
+    }
+
+    /**
+     * Last step: whatever direction was set, press it as keys (each axis -1, 0 or 1, as a keyboard can), the way vanilla's own input does,
+     * including the sneak slowdown. An in-between impulse is something no player can produce; a server anticheat (GrimAC) flags it and sets
+     * the player back ({@link dev.joost.autowalk.core.KeyInput}). Boats steer with the keys alone already.
+     */
+    private static final dev.joost.autowalk.core.KeyInput.Dither keyDither = new dev.joost.autowalk.core.KeyInput.Dither();
+
+    private static void asKeys(net.minecraft.client.player.Input in, LocalPlayer p) {
+        if (p.isPassenger()) return;
+        int[] k = keyDither.keys(in.forwardImpulse, in.leftImpulse);
+        in.up = k[0] > 0;
+        in.down = k[0] < 0;
+        in.left = k[1] > 0;
+        in.right = k[1] < 0;
+        float scale = in.shiftKeyDown ? (float) p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.SNEAKING_SPEED) : 1f;
+        in.forwardImpulse = k[0] * scale;
+        in.leftImpulse = k[1] * scale;
+    }
+
+    @SubscribeEvent
+    static void onCommands(RegisterClientCommandsEvent event) {
+        var root = Commands.literal("autowalk")
+                .then(Commands.literal("stop").executes(c -> {
+                    stop();
+                    return 1;
+                }))
+                .then(Commands.literal("debug")
+                        .executes(c -> setDebug(c.getSource(), !AutowalkConfig.debug))
+                        .then(Commands.literal("on").executes(c -> setDebug(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setDebug(c.getSource(), false))))
+                .then(Commands.literal("backend")
+                        .executes(c -> {
+                            c.getSource().sendSuccess(() -> Msg.line("backend " + AutowalkConfig.backend
+                                    + " (baritone installed: " + BaritoneLoader.available() + "; auto = baritone when installed)"), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("auto").executes(c -> setBackend(c.getSource(), AutowalkConfig.Backend.AUTO)))
+                        .then(Commands.literal("baritone").executes(c -> setBackend(c.getSource(), AutowalkConfig.Backend.BARITONE)))
+                        .then(Commands.literal("own").executes(c -> setBackend(c.getSource(), AutowalkConfig.Backend.OWN))))
+                .then(Commands.literal("cinematic")
+                        .executes(c -> setCinematic(c.getSource(), !AutowalkConfig.cinematic))
+                        .then(Commands.literal("on").executes(c -> setCinematic(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setCinematic(c.getSource(), false)))
+                        .then(Commands.literal("target")
+                                .then(Commands.literal("player").executes(c -> setTarget(c.getSource(), AutowalkConfig.CinematicTarget.PLAYER)))
+                                .then(Commands.literal("nearby").executes(c -> setTarget(c.getSource(), AutowalkConfig.CinematicTarget.NEARBY))))
+                        .then(Commands.literal("cut").executes(c -> {
+                            CinematicCamera.cut(null);
+                            return 1;
+                        }).then(Commands.argument("shot", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                .suggests((ctx, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                                        java.util.Arrays.stream(dev.joost.autowalk.cinematic.ShotType.values()).map(t -> t.name().toLowerCase()), b))
+                                .executes(c -> {
+                                    String n = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shot").toUpperCase();
+                                    try {
+                                        CinematicCamera.cut(dev.joost.autowalk.cinematic.ShotType.valueOf(n));
+                                        return 1;
+                                    } catch (IllegalArgumentException e) {
+                                        c.getSource().sendSuccess(() -> Msg.line("unknown shot " + n), false);
+                                        return 0;
+                                    }
+                                }))))
+                .then(Commands.literal("mousecancel")
+                        .then(Commands.argument("pixels", IntegerArgumentType.integer(0, 5000)).executes(c -> {
+                            AutowalkConfig.mouseCancelPx = IntegerArgumentType.getInteger(c, "pixels");
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("moving the mouse more than " + AutowalkConfig.mouseCancelPx
+                                    + " px in a second " + (AutowalkConfig.mouseCancelPx == 0 ? "(disabled)" : "cancels the walk")), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("parkour")
+                        .executes(c -> setParkour(c.getSource(), !AutowalkConfig.parkour))
+                        .then(Commands.literal("on").executes(c -> setParkour(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setParkour(c.getSource(), false))))
+                .then(Commands.literal("hunt")
+                        .executes(c -> setHunt(c.getSource(), !AutowalkConfig.hunt))
+                        .then(Commands.literal("on").executes(c -> setHunt(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setHunt(c.getSource(), false))))
+                .then(Commands.literal("shield")
+                        .executes(c -> setShield(c.getSource(), !AutowalkConfig.autoShield))
+                        .then(Commands.literal("on").executes(c -> setShield(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setShield(c.getSource(), false))))
+                .then(Commands.literal("savefood")
+                        .executes(c -> setSaveFood(c.getSource(), !AutowalkConfig.saveFood))
+                        .then(Commands.literal("on").executes(c -> setSaveFood(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setSaveFood(c.getSource(), false))))
+                .then(Commands.literal("route")
+                        .executes(c -> setRoute(c.getSource(), !AutowalkConfig.showRoute))
+                        .then(Commands.literal("on").executes(c -> setRoute(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setRoute(c.getSource(), false))))
+                .then(Commands.literal("eta")
+                        .executes(c -> setEta(c.getSource(), !AutowalkConfig.eta))
+                        .then(Commands.literal("on").executes(c -> setEta(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setEta(c.getSource(), false))))
+                .then(Commands.literal("shotlength")
+                        .then(Commands.argument("times", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.5, 4)).executes(c -> {
+                            AutowalkConfig.shotLength = AutowalkConfig.applyLength(com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "times"));
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("cinematic shots are held " + AutowalkConfig.shotLength + "x as long as the base length"), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("animals")
+                        .executes(c -> {
+                            c.getSource().sendSuccess(() -> Msg.line("never filmed: " + String.join(", ", new java.util.TreeSet<>(AutowalkConfig.ignoredMobs))), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("reset").executes(c -> {
+                            AutowalkConfig.resetIgnoredMobs();
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("animal list back to the default"), false);
+                            return 1;
+                        }))
+                        .then(Commands.literal("ignore").then(Commands.argument("type", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                                .suggests(AutowalkClient::suggestAnimals).executes(c -> setIgnored(c, true))))
+                        .then(Commands.literal("film").then(Commands.argument("type", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                                .suggests(AutowalkClient::suggestAnimals).executes(c -> setIgnored(c, false)))))
+                .then(Commands.literal("autobed")
+                        .executes(c -> setAutoBed(c.getSource(), !AutowalkConfig.autoBed))
+                        .then(Commands.literal("on").executes(c -> setAutoBed(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setAutoBed(c.getSource(), false))))
+                .then(Commands.literal("autoarmor")
+                        .executes(c -> setAutoArmor(c.getSource(), !AutowalkConfig.autoArmor))
+                        .then(Commands.literal("on").executes(c -> setAutoArmor(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setAutoArmor(c.getSource(), false))))
+                .then(Commands.literal("fightback")
+                        .executes(c -> setFightBack(c.getSource(), !AutowalkConfig.fightBack))
+                        .then(Commands.literal("on").executes(c -> setFightBack(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setFightBack(c.getSource(), false))))
+                .then(Commands.literal("avoid")
+                        .executes(c -> setAvoid(c.getSource(), !AutowalkConfig.avoidMonsters))
+                        .then(Commands.literal("on").executes(c -> setAvoid(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setAvoid(c.getSource(), false))))
+                .then(Commands.literal("keycancel")
+                        .executes(c -> setKeyCancel(c.getSource(), !AutowalkConfig.keyCancel))
+                        .then(Commands.literal("on").executes(c -> setKeyCancel(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setKeyCancel(c.getSource(), false))))
+                .then(Commands.literal("shots")
+                        .executes(c -> {
+                            StringBuilder sb = new StringBuilder("shot mix (% of cuts, base mix): ");
+                            for (var t : dev.joost.autowalk.cinematic.ShotType.values()) {
+                                sb.append(t.name().toLowerCase()).append(' ').append(Math.round(dev.joost.autowalk.cinematic.ShotType.percent(t, null))).append("%, ");
+                            }
+                            c.getSource().sendSuccess(() -> Msg.line(sb.toString()), false);
+                            return 1;
+                        })
+                        .then(Commands.literal("reset").executes(c -> {
+                            dev.joost.autowalk.cinematic.ShotType.resetWeights();
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("shot mix back to the default"), false);
+                            return 1;
+                        }))
+                        .then(Commands.argument("shot", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                .suggests((ctx, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                                        java.util.Arrays.stream(dev.joost.autowalk.cinematic.ShotType.values()).map(t -> t.name().toLowerCase()), b))
+                                .then(Commands.argument("weight", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0, 100)).executes(c -> {
+                                    String n = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shot").toUpperCase();
+                                    try {
+                                        var t = dev.joost.autowalk.cinematic.ShotType.valueOf(n);
+                                        t.weight = com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "weight");
+                                        AutowalkConfig.save();
+                                        c.getSource().sendSuccess(() -> Msg.line(n.toLowerCase() + " weight " + t.weight + " (about "
+                                                + Math.round(dev.joost.autowalk.cinematic.ShotType.percent(t, null)) + "% of cuts)"), false);
+                                        return 1;
+                                    } catch (IllegalArgumentException e) {
+                                        c.getSource().sendSuccess(() -> Msg.line("unknown shot " + n), false);
+                                        return 0;
+                                    }
+                                }))))
+                .then(Commands.literal("lookahead")
+                        .then(Commands.argument("nodes", IntegerArgumentType.integer(1, 40)).executes(c -> {
+                            AutowalkConfig.lookAheadNodes = IntegerArgumentType.getInteger(c, "nodes");
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("camera looks " + AutowalkConfig.lookAheadNodes
+                                    + " steps ahead in follow mode"), false);
+                            return 1;
+                        })))
+                .then(Commands.literal("autoeat")
+                        .executes(c -> setAutoEat(c.getSource(), !AutowalkConfig.autoEat))
+                        .then(Commands.literal("on").executes(c -> setAutoEat(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setAutoEat(c.getSource(), false)))
+                        .then(Commands.literal("at").then(Commands.argument("hunger", IntegerArgumentType.integer(0, 19)).executes(c -> {
+                            AutowalkConfig.autoEatAt = IntegerArgumentType.getInteger(c, "hunger");
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("auto-eat eats when the hunger bar is at " + AutowalkConfig.autoEatAt
+                                    + "/20 (" + dev.joost.autowalk.core.FoodChoice.describeLevel(AutowalkConfig.autoEatAt) + ") or lower"), false);
+                            return 1;
+                        }))))
+                .then(Commands.literal("fast")
+                        .executes(c -> setFast(c.getSource(), !AutowalkConfig.fast))
+                        .then(Commands.literal("on").executes(c -> setFast(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setFast(c.getSource(), false))))
+                .then(Commands.literal("autoboat")
+                        .executes(c -> setAutoBoat(c.getSource(), !AutowalkConfig.autoBoat))
+                        .then(Commands.literal("on").executes(c -> setAutoBoat(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setAutoBoat(c.getSource(), false)))
+                        .then(Commands.literal("min").then(Commands.argument("blocks", IntegerArgumentType.integer(5, 1000)).executes(c -> {
+                            AutowalkConfig.autoBoatMin = IntegerArgumentType.getInteger(c, "blocks");
+                            AutowalkConfig.save();
+                            c.getSource().sendSuccess(() -> Msg.line("auto-boat rows across water longer than " + AutowalkConfig.autoBoatMin + " blocks"), false);
+                            return 1;
+                        }))))
+                .then(Commands.literal("follow")
+                        .executes(c -> setFollow(c.getSource(), !AutowalkConfig.follow))
+                        .then(Commands.literal("on").executes(c -> setFollow(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setFollow(c.getSource(), false))))
+                .then(HomeCommands.build())
+                .then(Commands.literal("gui").executes(c -> {
+                    AutowalkScreen.requestOpen();
+                    return 1;
+                }))
+                .then(Commands.literal("status").executes(c -> status(c.getSource())))
+                .then(Commands.literal("config").executes(c -> config(c.getSource())))
+                .then(Commands.literal("goto")
+                        // x z, optionally relative ("~500 ~" = 500 blocks east of here), and an optional exact y
+                        .then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.ColumnPosArgument.columnPos())
+                                .executes(c -> {
+                                    var cp = net.minecraft.commands.arguments.coordinates.ColumnPosArgument.getColumnPos(c, "pos");
+                                    start(Pos.anyY(cp.x(), cp.z()), 1);
+                                    return 1;
+                                })
+                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                        .executes(c -> {
+                                            var cp = net.minecraft.commands.arguments.coordinates.ColumnPosArgument.getColumnPos(c, "pos");
+                                            start(new Pos(cp.x(), IntegerArgumentType.getInteger(c, "y"), cp.z()), 1);
+                                            return 1;
+                                        }))));
+        if (BaritoneLoader.available()) root.then(BaritoneLoader.settingsCommand());
+        event.getDispatcher().register(root);
+    }
+
+    private static int status(net.minecraft.commands.CommandSourceStack src) {
+        WalkSession s = session;
+        LocalPlayer p = Minecraft.getInstance().player;
+        if (s == null || p == null) {
+            src.sendSuccess(() -> Msg.line("idle" + (arrivedAtNanos != 0 ? " (last walk " + lastReported.name().toLowerCase() + ")" : "")), false);
+            return 1;
+        }
+        String doing = AutoBed.active() ? "sleeping (" + AutoBed.describe() + ")" : AutoBoat.active() ? "boating (" + AutoBoat.describe() + ")" : s.state().name().toLowerCase();
+        src.sendSuccess(() -> Msg.line(doing + " via " + s.backendName() + " to " + s.goal()
+                + ", " + dev.joost.autowalk.core.Eta.formatDistance(remaining) + " to go, ETA " + dev.joost.autowalk.core.Eta.format(eta.seconds())
+                + (s.detail() == null || s.detail().isBlank() ? "" : " - " + s.detail())), false);
+        return 1;
+    }
+
+    private static int config(net.minecraft.commands.CommandSourceStack src) {
+        String[] lines = {
+                "backend " + AutowalkConfig.backend + " (baritone installed: " + BaritoneLoader.available() + ")",
+                "follow " + onOff(AutowalkConfig.follow) + ", lookahead " + AutowalkConfig.lookAheadNodes,
+                "autoeat " + onOff(AutowalkConfig.autoEat) + " at hunger " + AutowalkConfig.autoEatAt + "/20, autoboat " + onOff(AutowalkConfig.autoBoat)
+                        + " for water over " + AutowalkConfig.autoBoatMin + " blocks",
+                "cinematic " + onOff(AutowalkConfig.cinematic) + ", target " + AutowalkConfig.cinematicTarget.name().toLowerCase(),
+                "fast " + onOff(AutowalkConfig.fast) + ", eta " + onOff(AutowalkConfig.eta) + ", debug " + onOff(AutowalkConfig.debug),
+                "mousecancel " + AutowalkConfig.mouseCancelPx + " px, homes " + HomeBook.homes().size()};
+        for (String l : lines) src.sendSuccess(() -> Msg.line(l), false);
+        return 1;
+    }
+
+    private static String onOff(boolean b) {
+        return b ? "on" : "off";
+    }
+
+    private static int setAutoEat(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.autoEat = on;
+        AutowalkConfig.save();
+        if (!on) AutoEat.cancel();
+        src.sendSuccess(() -> Msg.line("auto-eat " + (on ? "ON: eats safe food from your inventory when hungry while walking" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setFast(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.fast = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("fast mode " + (on ? "ON: sprint-jumps along straight, level stretches" : "OFF: sprints without jumping")), false);
+        return 1;
+    }
+
+    private static int setAutoBoat(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.autoBoat = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("auto-boat " + (on ? "ON: rows across water longer than " + AutowalkConfig.autoBoatMin
+                + " blocks when you carry a boat, and takes the boat along" : "OFF: swims across")), false);
+        return 1;
+    }
+
+    private static int setFollow(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.follow = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("view follow " + (on ? "ON: the view glides along the route, looking ahead; it pulls back against small mouse movements, a big one takes control"
+                : "OFF: the view stays wherever you point it")), false);
+        return 1;
+    }
+
+    private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggestAnimals(
+            com.mojang.brigadier.context.CommandContext<net.minecraft.commands.CommandSourceStack> ctx, com.mojang.brigadier.suggestion.SuggestionsBuilder b) {
+        return net.minecraft.commands.SharedSuggestionProvider.suggest(AnimalsScreen.animalIds(), b);
+    }
+
+    private static int setIgnored(com.mojang.brigadier.context.CommandContext<net.minecraft.commands.CommandSourceStack> c, boolean ignore) {
+        String id = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "type").trim();
+        if (!id.contains(":")) id = "minecraft:" + id;
+        if (!AnimalsScreen.animalIds().contains(id)) {
+            c.getSource().sendSuccess(() -> Msg.line("no such animal: " + com.mojang.brigadier.arguments.StringArgumentType.getString(c, "type")), false);
+            return 0;
+        }
+        if (ignore) AutowalkConfig.ignoredMobs.add(id);
+        else AutowalkConfig.ignoredMobs.remove(id);
+        AutowalkConfig.save();
+        String shown = id;
+        c.getSource().sendSuccess(() -> Msg.line(shown + (ignore ? " is never filmed" : " can be filmed")), false);
+        return 1;
+    }
+
+    private static int setAutoBed(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.autoBed = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("auto-bed " + (on ? "ON: at night, puts a bed from your inventory down, sleeps, and takes it along (it also sets your spawn point)" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setAutoArmor(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.autoArmor = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("auto-armor " + (on ? "ON: wears the best armor in your inventory while walking" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setFightBack(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.fightBack = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("fight back " + (on ? "ON: hits melee monsters that get within reach (best sword or axe you carry)" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setAvoid(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.avoidMonsters = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("monster avoidance " + (on ? "ON: routes around hostile creatures it can see" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setKeyCancel(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.keyCancel = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("movement keys " + (on ? "stop the walk" : "no longer stop the walk (use /autowalk stop or the mouse)")), false);
+        return 1;
+    }
+
+    private static int setParkour(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.parkour = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line(on ? "parkour on: jumps gaps when that is quicker, never a jump that hurts (next walk)" : "parkour off: walks round gaps"), false);
+        return 1;
+    }
+
+    private static int setHunt(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.hunt = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line(on ? "hunts cows, pigs, sheep, chickens and rabbits for food when food runs short" : "never attacks animals"), false);
+        return 1;
+    }
+
+    private static int setShield(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.autoShield = on;
+        AutowalkConfig.save();
+        if (!on) AutoShield.reset();
+        src.sendSuccess(() -> Msg.line(on ? "raises a shield (off hand) when an arrow or a creeper blast is coming" : "never raises a shield"), false);
+        return 1;
+    }
+
+    private static int setSaveFood(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.saveFood = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line(on ? "sprints only when the food carried pays for it, or to get away from monsters" : "sprints whenever it can"), false);
+        return 1;
+    }
+
+    private static int setRoute(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.showRoute = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("route line in the world " + (on ? "on" : "off")), false);
+        return 1;
+    }
+
+    private static int setEta(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.eta = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("ETA display " + (on ? "ON" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setCinematic(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.cinematic = on;
+        AutowalkConfig.save();
+        if (on && session != null) CinematicCamera.start();
+        if (!on) CinematicCamera.stop();
+        src.sendSuccess(() -> Msg.line("cinematic camera " + (on ? "ON (it starts with each walk)" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setTarget(net.minecraft.commands.CommandSourceStack src, AutowalkConfig.CinematicTarget t) {
+        AutowalkConfig.cinematicTarget = t;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("cinematic target: " + (t == AutowalkConfig.CinematicTarget.NEARBY
+                ? "the player, with cutaways to nearby creatures" : "the player")), false);
+        return 1;
+    }
+
+    private static int setDebug(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.debug = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("debug " + (on ? "ON" : "OFF")), false);
+        return 1;
+    }
+
+    private static int setBackend(net.minecraft.commands.CommandSourceStack src, AutowalkConfig.Backend b) {
+        AutowalkConfig.backend = b;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("backend " + b + " (baritone installed: " + BaritoneLoader.available() + ")"), false);
+        return 1;
+    }
+}

@@ -1,0 +1,54 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="${mod_license}"
+
+[[mixins]]
+config="autowalk.mixins.json"
+
+# Xaero's World Map "Autowalk here" (optional: skipped when the map mod is absent)
+[[mixins]]
+config="autowalk.compat.mixins.json"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+authors="${mod_authors}"
+description='''${mod_description}'''
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.0,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="BOTH"
+
+# Baritone does the path-finding when present (its mod id is really "baritoe"); without it we fall back to our own planner.
+[[dependencies.${mod_id}]]
+modId="baritoe"
+type="optional"
+versionRange="[1.11,)"
+ordering="AFTER"
+side="CLIENT"
+
+# World maps: right-click "Autowalk here" (both optional)
+[[dependencies.${mod_id}]]
+modId="xaeroworldmap"
+type="optional"
+versionRange="[1.40,)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.${mod_id}]]
+modId="journeymap"
+type="optional"
+versionRange="[1.21.1-6.0,)" # its version is "1.21.1-6.0.9"
+ordering="NONE"
+side="CLIENT"

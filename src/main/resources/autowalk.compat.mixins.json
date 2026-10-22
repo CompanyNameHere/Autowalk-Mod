@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "dev.joost.autowalk.mixin.compat",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "XaeroGuiMapMixin",
+    "BaritoneWaterFallMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
