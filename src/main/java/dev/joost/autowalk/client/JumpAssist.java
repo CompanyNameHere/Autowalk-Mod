@@ -308,6 +308,11 @@ final class JumpAssist {
         return true;
     }
 
+    /** One of the simulation's own jumps missed: it counts toward the walk's 3 (then no more own jumps this walk). */
+    static void countMiss() {
+        walkMisses++; // (the harness's count is AdvancedJump.missed)
+    }
+
     /** A landing the simulation found no sure jump to: the whole-block planners do not choose it again this walk. */
     static void ruleOut(int x, int y, int z) {
         tabu.add(key(x, y, z));

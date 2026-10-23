@@ -83,6 +83,21 @@ class MovePlannerNeoTest {
         var p = planToLanding(w, from);
         assertNotNull(p, "a step to the corner, then a standing neo");
         assertTrue(p.script().side() != 0 && p.script().strafeIn() != 0, "" + p.script());
+        // where on the pad a neo can start from (printed: the walker steps to one first, AdvancedJump.betterSpot)
+        StringBuilder map = new StringBuilder("neo from a 1x1, start points (x across, z down; # = a plan):");
+        int found = 0;
+        for (double z = 0.3; z <= 0.701; z += 0.1) {
+            map.append("\n  ");
+            for (double x = 0.3; x <= 0.701; x += 0.1) {
+                var b = standing(x, 65, z, -90);
+                var ts2 = MovePlanner.targets(w, b, 9, 3, 1).stream().filter(t -> t.bx() == 2 && t.bz() == 0).toList();
+                boolean ok = MovePlanner.plan(w, b, ts2, false, 2_000_000_000L, 2.5, 0.5, MovePlanner.LONG_RUN) != null;
+                found += ok ? 1 : 0;
+                map.append(ok ? '#' : '.');
+            }
+        }
+        System.out.println(map);
+        assertTrue(found >= 1);
         // the same scripts without the step: nothing (what an earlier search of 576k strafe/flick scripts found)
         var ts = MovePlanner.targets(w, from, 9, 3, 1).stream().filter(t -> t.bx() == 2 && t.bz() == 0).toList();
         assertNull(MovePlanner.searchNeoWithoutSideStep(w, from, ts.get(0)), "no way round from the pad's middle");

@@ -233,6 +233,16 @@ public final class MovePlanner {
         return fall <= 3 ? 0 : (int) Math.ceil(fall - 3 - 1e-9);
     }
 
+    /** A standing body at (x, y, z) overlaps nothing (a spot beside a pillar 0.25 off a block's centre does: the body is 0.6 wide). */
+    public static boolean fits(BodySim.World w, double x, double y, double z) {
+        double[] body = {x - BodySim.HALF, y + 1e-6, z - BodySim.HALF, x + BodySim.HALF, y + BodySim.HEIGHT, z + BodySim.HALF};
+        List<double[]> around = new ArrayList<>();
+        BodySim.collect(w, body, around);
+        for (double[] o : around)
+            if (o[3] > body[0] + 1e-7 && o[0] < body[3] - 1e-7 && o[4] > body[1] + 1e-7 && o[1] < body[4] - 1e-7 && o[5] > body[2] + 1e-7 && o[2] < body[5] - 1e-7) return false;
+        return true;
+    }
+
     /** Places to land within {@code radius} blocks, from {@code down} below to {@code up} above the feet: box tops a standing body fits on. */
     public static List<Target> targets(BodySim.World w, BodySim from, int radius, int down, int up) {
         List<Target> out = new ArrayList<>();
@@ -255,7 +265,8 @@ public final class MovePlanner {
                                 fits = false;
                                 break;
                             }
-                        if (fits) out.add(new Target(x, y, z, top, cx, cz));
+                        // (feet in water: a river bed; the simulation does not swim, the real walker splashed in and it counted as a miss)
+                        if (fits && !w.liquid(x, (int) Math.floor(top + 1e-6), z)) out.add(new Target(x, y, z, top, cx, cz));
                     }
                 }
         return out;
@@ -328,8 +339,14 @@ public final class MovePlanner {
      */
     public static Plan planInSteps(BodySim.World w, BodySim start, List<Target> targets, boolean ladderNear, long budgetNanos, double gx, double gz, boolean standstill) {
         long deadline = System.nanoTime() + budgetNanos;
-        Plan p = plan(w, start, targets, ladderNear, budgetNanos, gx, gz, LONG_RUN, false, standstill ? SETTLE_NANOS : 0);
-        if (p != null || ladderNear || System.nanoTime() > deadline) return p;
+        // with a landing walled off, part of the budget is kept for the neo pass (a spot check of 150 ms spent it all on straight jumps)
+        boolean walled = false;
+        if (!ladderNear)
+            for (Target t : targets)
+                if (walled = blocked(w, start, t)) break;
+        long straight = walled ? budgetNanos - Math.min(NEO_BUDGET, budgetNanos / 2) : budgetNanos;
+        Plan p = plan(w, start, targets, ladderNear, straight, gx, gz, LONG_RUN, false, standstill ? SETTLE_NANOS : 0);
+        if (p != null || !walled || System.nanoTime() > deadline) return p;
         return neos(w, start, targets, deadline, gx, gz);
     }
 
@@ -425,10 +442,13 @@ public final class MovePlanner {
     static final long NEO_BUDGET = 400_000_000L;
     /** Aims off the straight line for a neo (degrees): out past the end of the wall, then strafing back in. */
     private static final float[] NEO_AIMS = {5, -5, 8, -8, 11, -11, 14, -14, 17, -17, 20, -20, 24, -24};
-    /** A neo needs 3 blocks or so of run-up: from the end of the strip, back up that far first (S walks ~0.2 a tick). */
-    private static final int[] NEO_BACKS = {0, 7, 12, 18};
+    /**
+     * A neo needs 3 blocks or so of run-up: from the end of the strip, back up that far first (S walks ~0.2 a tick); on a 1x1 pad a short
+     * step back to the right spot (landed 0.2 off its centre, every longer back-step walked off it).
+     */
+    private static final int[] NEO_BACKS = {0, 2, 4, 7, 12, 18};
     /** ...and a step to the strip's edge first (ticks of strafe toward the side it bows out to): ~0.5, ~1 block. */
-    private static int[] NEO_SIDES = {0, 4, 7};
+    private static int[] NEO_SIDES = {0, 2, 4, 7};
 
     /** Tests: the neo search with no side step (from where the walker stands). */
     static synchronized Plan searchNeoWithoutSideStep(BodySim.World w, BodySim start, Target g) {
@@ -693,7 +713,7 @@ public final class MovePlanner {
                 if (Math.abs(b.vz) < 0.003) b.vz = 0;
                 return new Rest(b, t);
             }
-            if (t > 0 && !b.onGround) return null;
+            if (t > 0 && (!b.onGround || w.hurts(b))) return null; // slides off an edge, or into a berry bush / cactus / fire
             b.tick(w, 0, 0, false, false, b.yaw);
         }
         return null;
@@ -746,20 +766,9 @@ public final class MovePlanner {
      */
     public static List<Target> shortcutTargets(BodySim.World w, BodySim from, double[][] route, double speed, List<Double> routeTicksOut) {
         List<Target> out = new ArrayList<>();
-        if (route.length < 3) return out;
-        // a quick look first: does the route wind round at all within reach? (no box scan on open ground)
-        double cum = 0, lx = from.x, lz = from.z;
-        boolean any = false;
-        for (double[] q : route) {
-            cum += Math.hypot(q[0] - lx, q[2] - lz);
-            lx = q[0];
-            lz = q[2];
-            double d = Math.hypot(q[0] - from.x, q[2] - from.z);
-            if (d <= 8 && cum / speed - leastJumpTicks(d) >= MIN_SAVED) any = true;
-        }
-        if (!any) return out;
+        if (!routeWinds(route, from.x, from.z, speed)) return out;
         List<Target> ts = targets(w, from, 8, 3, 1);
-        ts.removeIf(t -> t.top() < from.y - MAX_FREE_DROP);
+        ts.removeIf(t -> t.top() < from.y - MAX_FREE_DROP || !hazardFree(w, from, t));
         double[] rt = routeTicks(route, from.x, from.y, from.z, speed, ts);
         for (int i = 0; i < ts.size(); i++) {
             Target t = ts.get(i);
@@ -769,6 +778,49 @@ public final class MovePlanner {
             routeTicksOut.add(rt[i]);
         }
         return out;
+    }
+
+    /**
+     * The quick look before any block is read: does the route ({x, feet y, z} points) wind round at all within 8 blocks of (x, z), so that a
+     * jump could beat walking it by {@link #MIN_SAVED}? Never on open ground or round a tree.
+     */
+    public static boolean routeWinds(double[][] route, double x, double z, double speed) {
+        if (route.length < 3) return false;
+        double cum = 0, lx = x, lz = z;
+        for (double[] q : route) {
+            cum += Math.hypot(q[0] - lx, q[2] - lz);
+            lx = q[0];
+            lz = q[2];
+            double d = Math.hypot(q[0] - x, q[2] - z);
+            if (d <= 8 && cum / speed - leastJumpTicks(d) >= MIN_SAVED) return true;
+        }
+        return false;
+    }
+
+    /**
+     * What the whole-block shortcuts ask of a landing too (`JumpAssist.ground(safe)`, `lavaBelow`): nothing harmful (cactus, berry bush, magma,
+     * fire, lava) in the 3x3x3 round where the feet land, nor under the straight line from {@code from} to it down to the first solid block (a
+     * knock in the air would drop the walker there). Only {@code robust()}'s small aim and start errors are simulated; this is the margin.
+     */
+    public static boolean hazardFree(BodySim.World w, BodySim from, Target t) {
+        int fy = (int) Math.floor(t.top() + 1e-6);
+        for (int x = t.bx() - 1; x <= t.bx() + 1; x++)
+            for (int z = t.bz() - 1; z <= t.bz() + 1; z++)
+                for (int y = fy - 1; y <= fy + 1; y++)
+                    if (w.harmful(x, y, z)) return false;
+        double dx = t.cx() - from.x, dz = t.cz() - from.z, d = Math.hypot(dx, dz);
+        int top = (int) Math.floor(Math.max(from.y, t.top()) + 1e-6);
+        List<double[]> boxes = new ArrayList<>();
+        for (double s = 0; s <= d; s += 0.5) {
+            int x = (int) Math.floor(from.x + dx * s / Math.max(d, 1e-9)), z = (int) Math.floor(from.z + dz * s / Math.max(d, 1e-9));
+            for (int y = top; y >= top - 10; y--) {
+                if (w.harmful(x, y, z)) return false;
+                boxes.clear();
+                w.boxes(x, y, z, boxes);
+                if (!boxes.isEmpty() || w.liquid(x, y, z)) break; // ground (or water) under the line
+            }
+        }
+        return true;
     }
 
     /**

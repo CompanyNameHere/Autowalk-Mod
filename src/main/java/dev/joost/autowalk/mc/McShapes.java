@@ -99,14 +99,23 @@ public final class McShapes implements BodySim.World {
         int y0 = (int) Math.floor(b.y - 0.01), y1 = (int) Math.floor(b.y + BodySim.HEIGHT);
         for (int x = x0; x <= x1; x++)
             for (int z = z0; z <= z1; z++)
-                for (int y = y0; y <= y1; y++) {
-                    BlockState s = state(x, y, z);
-                    if (s.is(net.minecraft.world.level.block.Blocks.CACTUS) || s.is(net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH)
-                            || s.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK) || s.is(BlockTags.FIRE) || s.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
-                            || s.is(net.minecraft.world.level.block.Blocks.POINTED_DRIPSTONE) || s.is(net.minecraft.world.level.block.Blocks.WITHER_ROSE)
-                            || s.is(net.minecraft.world.level.block.Blocks.COBWEB) || s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) return true;
-                }
+                for (int y = y0; y <= y1; y++)
+                    if (harmful(x, y, z)) return true;
         return false;
+    }
+
+    @Override
+    public boolean harmful(int x, int y, int z) {
+        BlockState s = state(x, y, z);
+        return s.is(net.minecraft.world.level.block.Blocks.CACTUS) || s.is(net.minecraft.world.level.block.Blocks.SWEET_BERRY_BUSH)
+                || s.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK) || s.is(BlockTags.FIRE) || s.is(net.minecraft.world.level.block.Blocks.CAMPFIRE)
+                || s.is(net.minecraft.world.level.block.Blocks.POINTED_DRIPSTONE) || s.is(net.minecraft.world.level.block.Blocks.WITHER_ROSE)
+                || s.is(net.minecraft.world.level.block.Blocks.COBWEB) || s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA);
+    }
+
+    @Override
+    public boolean liquid(int x, int y, int z) {
+        return !state(x, y, z).getFluidState().isEmpty();
     }
 
     @Override

@@ -57,6 +57,8 @@ final class AutoEat {
         // Not while the boat is being put out or picked up (the hotbar is busy); rowing is fine, the pilot lets go meanwhile.
         if (AutoBoat.active() && AutoBoat.phase() != AutoBoat.Phase.ROW) return;
         if (AutoBed.active()) return;
+        // not during a parkour jump's script: eating cuts the keys to a fifth (the simulation does not know), the jump comes down short
+        if (JumpAssist.active()) return;
         if (p.getHealth() <= EMERGENCY_HEALTH) { // badly hurt: a golden apple heals fast (regeneration + absorption), hungry or not
             for (int pass = 0; pass < 2; pass++) {
                 for (int slot = 0; slot < 36; slot++) {

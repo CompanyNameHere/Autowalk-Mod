@@ -35,6 +35,16 @@ public final class BodySim {
         default boolean hurts(BodySim body) {
             return false;
         }
+
+        /** Block (x, y, z) hurts to touch or stand in (cactus, berry bush, magma, fire, lava...). */
+        default boolean harmful(int x, int y, int z) {
+            return false;
+        }
+
+        /** Water or another liquid at (x, y, z) (the simulation does not swim: a river bed is no landing). */
+        default boolean liquid(int x, int y, int z) {
+            return false;
+        }
     }
 
     public static final double HALF = 0.3, HEIGHT = 1.8;

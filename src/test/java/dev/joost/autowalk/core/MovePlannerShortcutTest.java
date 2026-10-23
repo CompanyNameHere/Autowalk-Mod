@@ -55,9 +55,11 @@ class MovePlannerShortcutTest {
         List<Double> rt = new ArrayList<>();
         var ts = MovePlanner.shortcutTargets(w, from, route, 0.28, rt);
         assertFalse(ts.isEmpty(), "landings on the far pad, sooner by a jump than round the walkway");
-        assertTrue(ts.stream().allMatch(t -> t.by() == 63), "only the far pad's tops: " + ts);
+        assertTrue(ts.stream().allMatch(t -> t.by() == 63), "nothing on the start pad's level: " + ts);
+        assertTrue(ts.stream().anyMatch(t -> t.bx() >= 4 && t.bz() <= 2), "the far pad among them (not only the walkway back): " + ts);
         var sc = MovePlanner.shortcut(w, from, ts, rt, 3, 2_000_000_000L);
         assertNotNull(sc);
+        assertTrue(sc.plan().target().bz() <= 2, "onto the far pad: " + sc);
         System.out.println("shortcut " + sc);
         assertTrue(sc.saved() >= MovePlanner.MIN_SAVED);
         assertEquals(63, sc.plan().target().by());
@@ -100,7 +102,7 @@ class MovePlannerShortcutTest {
         var ts = MovePlanner.targets(w, from, 7, 3, 1);
         var keep = MovePlanner.notWalkable(walk, from, ts, 6);
         assertTrue(keep.stream().noneMatch(t -> t.by() == 64 && t.bx() <= 0 && t.bz() <= 2), "nothing on the start pad");
-        assertTrue(keep.stream().anyMatch(t -> t.bx() == 4 && t.by() == 63), "the far pad's edge stays");
+        assertTrue(keep.stream().anyMatch(t -> t.bx() == 4 && t.by() == 63 && t.bz() <= 2), "the far pad's edge stays");
         // open ground: everything within reach is a short walk
         var flat = new BodySimTest.TestWorld(64);
         var f = standing(0.5, 65, 0.5, 0);
@@ -127,6 +129,71 @@ class MovePlannerShortcutTest {
         assertTrue(p.script().run() > 12);
     }
 
+    /** A world with harmful blocks and water on top of the test world (the planner asks the world, as McShapes answers it in the game). */
+    private static final class Hazards implements BodySim.World {
+        final BodySimTest.TestWorld w;
+        final java.util.Set<Long> harmful = new java.util.HashSet<>(), water = new java.util.HashSet<>();
+
+        Hazards(BodySimTest.TestWorld w) {
+            this.w = w;
+        }
+
+        public void boxes(int x, int y, int z, List<double[]> out) {
+            w.boxes(x, y, z, out);
+        }
+
+        public boolean climbable(int x, int y, int z) {
+            return false;
+        }
+
+        public boolean harmful(int x, int y, int z) {
+            return harmful.contains(BodySimTest.TestWorld.key(x, y, z));
+        }
+
+        public boolean liquid(int x, int y, int z) {
+            return water.contains(BodySimTest.TestWorld.key(x, y, z));
+        }
+
+        public boolean hurts(BodySim b) {
+            for (int x = (int) Math.floor(b.x - 0.31); x <= (int) Math.floor(b.x + 0.31); x++)
+                for (int z = (int) Math.floor(b.z - 0.31); z <= (int) Math.floor(b.z + 0.31); z++)
+                    for (int y = (int) Math.floor(b.y - 0.01); y <= (int) Math.floor(b.y + 1.8); y++)
+                        if (harmful(x, y, z)) return true;
+            return false;
+        }
+    }
+
+    /** The whole-block shortcuts' safety rules hold for the simulated ones too: no landing beside a bush, none across lava, none under water. */
+    @Test
+    void hazardsRuleALandingOut() {
+        var base = new BodySimTest.TestWorld(0);
+        var w = new Hazards(base);
+        pad(base, -4, -2, 0, 2, 64);
+        pad(base, 4, -2, 8, 2, 64);
+        var from = standing(-0.5, 65, 0.5, -90);
+        var far = new MovePlanner.Target(5, 64, 0, 65, 5.5, 0.5);
+        assertTrue(MovePlanner.hazardFree(w, from, far), "clean");
+        w.harmful.add(BodySimTest.TestWorld.key(6, 65, 1)); // a berry bush beside the landing, at the feet
+        assertFalse(MovePlanner.hazardFree(w, from, far), "a bush within a block of the feet");
+        w.harmful.clear();
+        for (int x = 1; x <= 3; x++) w.harmful.add(BodySimTest.TestWorld.key(x, 60, 0)); // lava 4 below the gap, nothing above it
+        assertFalse(MovePlanner.hazardFree(w, from, far), "lava under the flight line");
+        base.solid(2, 62, 0); // a ledge over the lava where the line crosses: the scan stops at it
+        base.solid(1, 62, 0);
+        base.solid(3, 62, 0);
+        assertTrue(MovePlanner.hazardFree(w, from, far), "lava under solid ground is no matter");
+        // water over a landing: not a landing at all
+        w.water.add(BodySimTest.TestWorld.key(5, 65, 0));
+        assertTrue(MovePlanner.targets(w, from, 7, 3, 1).stream().noneMatch(t -> t.bx() == 5 && t.bz() == 0), "a block under water is no landing");
+        // a slide that would end in a bush: no standstill there
+        var flat = new BodySimTest.TestWorld(64);
+        var hw = new Hazards(flat);
+        var b = standing(0.5, 65, 0.5, -90);
+        for (int i = 0; i < 20; i++) b.tick(flat, 1, 0, false, true, -90);
+        hw.harmful.add(BodySimTest.TestWorld.key((int) Math.floor(b.x + 0.6), 65, 0));
+        assertNull(MovePlanner.coast(hw, b, 15), "letting go there slides into the bush");
+    }
+
     @Test
     void coastsToAStandstill() {
         var w = new BodySimTest.TestWorld(64);
@@ -144,8 +211,9 @@ class MovePlannerShortcutTest {
         // coasting off an edge: no standstill
         var edge = new BodySimTest.TestWorld(0);
         for (int x = -10; x <= 0; x++) edge.solid(x, 64, 0);
-        var e = standing(-1.6, 65, 0.5, -90);
-        for (int i = 0; i < 12; i++) e.tick(edge, 1, 0, false, true, -90);
+        var e = standing(-4.5, 65, 0.5, -90);
+        while (e.x < 1.0) e.tick(edge, 1, 0, false, true, -90); // sprinting, on the ground, 0.3 from the end
+        assertTrue(e.onGround, "still on the strip when it lets go");
         assertNull(MovePlanner.coast(edge, e, 15), "slides off the end");
     }
 }

@@ -416,6 +416,7 @@ public final class ClientSelfTest {
             p4Own = new int[n];
             pkBest = 0;
             p4Total = 0;
+            p4StallFrom = 0; // (kept from the last attempt, a stall there switched the 600-tick stall check off for this one)
             p4Teleport(server, 0);
             p4Respawn = 20;
             p4Progress = 0;
