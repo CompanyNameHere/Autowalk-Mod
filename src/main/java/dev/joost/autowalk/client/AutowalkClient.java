@@ -350,7 +350,8 @@ public final class AutowalkClient {
             return;
         }
         { long t1 = dev.joost.autowalk.core.PerfMeter.start(); AutoEat.tick(mc, p, walking); dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.EAT, t1); }
-        if (walking && !AutoBoat.active() && !AutoBed.active()) {
+        // (not during our own parkour jumps: a shield raised or a swing at a mob halfway through a script made it land short)
+        if (walking && !AutoBoat.active() && !AutoBed.active() && !JumpAssist.active()) {
             long t1 = dev.joost.autowalk.core.PerfMeter.start();
             AutoArmor.tick(mc, p);
             if (s.state() == WalkSession.State.RUNNING) AutoShield.tick(mc, p);

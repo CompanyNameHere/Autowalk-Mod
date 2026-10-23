@@ -86,6 +86,8 @@ final class AdvancedJump {
         future = null;
         nextFuture = null;
         coasting = false;
+        hinted = null;
+        spotTargets = null;
     }
 
     /** The next jump, worked out while this one is in the air: from {@link #predicted}, the state the simulation says this one ends in. */
@@ -256,7 +258,7 @@ final class AdvancedJump {
         MovePlanner.turnStep = dev.joost.autowalk.core.MouseHand.degreesPerCount(Minecraft.getInstance().options.sensitivity().get());
         evalFuture = CompletableFuture.supplyAsync(() -> {
             List<Double> rt = new java.util.ArrayList<>();
-            List<MovePlanner.Target> ts = MovePlanner.shortcutTargets(w, from, route, speed, rt);
+            List<MovePlanner.Target> ts = MovePlanner.shortcutTargets(w, from, route, speed, rt, goal.x() + 0.5, goal.z() + 0.5);
             if (ts.isEmpty()) return null;
             var r = MovePlanner.shortcut(w, from, ts, rt, lost, 60_000_000L, true);
             AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: weighed %d landings off the route in %.0f ms: %s", ts.size(), (System.nanoTime() - t0) / 1e6,
@@ -312,7 +314,7 @@ final class AdvancedJump {
             long t0 = System.nanoTime();
             future = CompletableFuture.supplyAsync(() -> {
                 List<Double> all = new java.util.ArrayList<>();
-                List<MovePlanner.Target> found = MovePlanner.shortcutTargets(w, from, route, speed, all);
+                List<MovePlanner.Target> found = MovePlanner.shortcutTargets(w, from, route, speed, all, goal.x() + 0.5, goal.z() + 0.5);
                 // the full search only on and round the landing the weighing chose (its box and those within 2 blocks, nearest first)
                 List<MovePlanner.Target> ts = new java.util.ArrayList<>();
                 List<Double> rt = new java.util.ArrayList<>();
@@ -412,6 +414,7 @@ final class AdvancedJump {
         // progress toward the goal, nearest steps first among those that get somewhere (a far landing is rarely the reachable one)
         // ...and not on the platform the walker stands on (it walks there: a hop to the far corner of a ladder wall's top left it where no jump worked)
         java.util.Set<Long> own = platform(shapes, from);
+        if (spotTargets != null) return spotTargets;
         if (hint != null) { // the route's landing and the blocks beside it, whether nearer the goal or not
             final int[] h = hint;
             ts.removeIf(t -> Math.abs(t.top() - h[1]) > 0.01 || Math.abs(t.bx() - h[0]) > 1 || Math.abs(t.bz() - h[2]) > 1);
@@ -503,7 +506,14 @@ final class AdvancedJump {
                 double off = Math.hypot(spot[0] - p.getX(), spot[1] - p.getZ());
                 // (close enough after a while: something may hold the body a little short of it)
                 still = (off < 0.08 || (ticks > 25 && off < 0.15)) && p.onGround() && Math.hypot(v.x, v.z) < 0.005 && !p.isCrouching() ? still + 1 : 0;
-                if (still >= 3) return begin(p, goal) || fail("nothing from the new spot");
+                if (still >= 3) { // the landings the spot was checked against (worked out afresh from here, the nearer-the-goal rule dropped them)
+                    spotTargets = lastTargets;
+                    try {
+                        return begin(p, goal) || fail("nothing from the new spot");
+                    } finally {
+                        spotTargets = null;
+                    }
+                }
                 if (ticks > 100 || p.getY() < spotY - 1) return fail("never got to the spot");
             }
             case RUN -> {
@@ -562,6 +572,8 @@ final class AdvancedJump {
     }
 
     private static double spotY, walkX, walkZ;
+    /** Landings for the plan from a spot just stepped to: those it was checked against. */
+    private static List<MovePlanner.Target> spotTargets;
 
     /** The real walker is the state the simulation predicted (within 5 mm and 2 mm a tick: plans hold for 3 cm off; 1 mm turned a 2 mm landing away). */
     private static boolean matches(BodySim a, BodySim b) {
@@ -575,6 +587,9 @@ final class AdvancedJump {
     private static void startRun(LocalPlayer p, MovePlanner.Plan plan) {
         AdvancedJump.plan = plan;
         visited.add(blockKey(plan.target()));
+        // ...nor back to where it takes off (after a relaxed jump off a pillar the next plan found the pillar nearer the goal and went back)
+        int fy = Mth.floor(p.getY() - 0.01);
+        visited.add(blockKey(new MovePlanner.Target(p.getBlockX(), fy, p.getBlockZ(), p.getY(), p.getX(), p.getZ())));
         hinted = null; // found one
         runner = new MovePlanner.Runner(plan.script());
         BodySim now = fromPlayer(p);
@@ -724,7 +739,7 @@ final class AdvancedJump {
             in.down = kf < 0;
             in.left = kl > 0;
             in.right = kl < 0;
-            in.shiftKeyDown = d < 0.4 && (kf != 0 || kl != 0);
+            in.shiftKeyDown = kf != 0 || kl != 0; // sneaking all the way: the key path is L-shaped, and sneaking never walks off an edge
             return;
         }
         if (phase != Phase.RUN) {

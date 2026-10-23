@@ -109,7 +109,7 @@ final class JumpAssist {
     }
 
     static boolean maybeStart(Minecraft mc, LocalPlayer p, dev.joost.autowalk.core.Pos goal) {
-        if (!AutowalkConfig.parkour || jump != null || !p.onGround() || p.isInWater() || walkMisses >= 3) return false;
+        if (!AutowalkConfig.parkour || jump != null || !p.onGround() || p.isInWater() || walkMisses >= 3 || AutoEat.busy()) return false; // (not mid-meal)
         // stop first, then work out the jump (planned while still sliding from a landing, the run-up back-step carried the walker off a pillar)
         if (settled < 3) return false;
         feetY = Mth.floor(p.getY() + 0.1);
@@ -228,7 +228,7 @@ final class JumpAssist {
      */
     static boolean maybeShortcut(Minecraft mc, LocalPlayer p, dev.joost.autowalk.backend.WalkSession s) {
         // (every tick while a shortcut is being weighed: its answer is acted on at once, the walker moves on meanwhile)
-        if (!AutowalkConfig.parkour || !SHORTCUTS || jump != null || walkMisses >= 3
+        if (!AutowalkConfig.parkour || !SHORTCUTS || jump != null || walkMisses >= 3 || AutoEat.busy()
                 || (++shortcutClock % 5 != 0 && AutowalkClient.walkAge(p) >= 12 && !AdvancedJump.weighing())) return false;
         // standing still among fences, ladders, slabs (the start of a walk, Baritone thinking): our planner at once, before Baritone gets stuck
         // (at the very start of a walk too: with its path cached Baritone set off before the walker had stood still 3 ticks)

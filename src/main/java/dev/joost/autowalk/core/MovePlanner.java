@@ -266,7 +266,9 @@ public final class MovePlanner {
                                 break;
                             }
                         // (feet in water: a river bed; the simulation does not swim, the real walker splashed in and it counted as a miss)
-                        if (fits && !w.liquid(x, (int) Math.floor(top + 1e-6), z)) out.add(new Target(x, y, z, top, cx, cz));
+                        // (both blocks: mud or a slab under water has its top inside its own block, the water is in the next)
+                        int feet = (int) Math.floor(top + 1e-6);
+                        if (fits && !w.liquid(x, feet, z) && !w.liquid(x, feet + 1, z)) out.add(new Target(x, y, z, top, cx, cz));
                     }
                 }
         return out;
@@ -427,7 +429,8 @@ public final class MovePlanner {
             Target g = walled.get(i);
             double rest = TICKS_PER_BLOCK * Math.hypot(gx - g.cx(), gz - g.cz());
             float toward = (float) Math.toDegrees(Math.atan2(-(g.cx() - start.x), g.cz() - start.z));
-            Plan p = searchNeo(w, start, g, toward, Math.min(deadline, System.nanoTime() + NEO_BUDGET), MAX_TICKS, LONG_RUN);
+            long left = Math.max(1, (deadline - System.nanoTime()) / (Math.min(MAX_NEO_LANDINGS, walled.size()) - i)); // (a fair share each)
+            Plan p = searchNeo(w, start, g, toward, Math.min(deadline, System.nanoTime() + Math.min(NEO_BUDGET, left)), MAX_TICKS, LONG_RUN);
             if (p != null && p.ticks() + rest < bestScore) {
                 best = p;
                 bestScore = p.ticks() + rest;
@@ -529,6 +532,8 @@ public final class MovePlanner {
                             f.tick(w, k.forward(), k.strafe(), k.jump(), k.sprint(), yaw);
                             if (f.y >= g.top() - 1e-3) reach = Math.max(reach, (f.x - start.x) * ax + (f.z - start.z) * az);
                         }
+                        // (a plain flight that hit the wall says less: a strafed one might clear it. Not pruning those made the 1x1 neo's
+                        // search 4x slower and it ran out of time on course 7, so they are pruned too)
                         if (reach < near) continue;
                     }
                     for (int outUntil = 1; outUntil <= 5; outUntil++)
@@ -708,6 +713,7 @@ public final class MovePlanner {
     public static Rest coast(BodySim.World w, BodySim from, int max) {
         BodySim b = from.copy();
         for (int t = 0; t <= max; t++) {
+            if (t > 0 && w.hurts(b)) return null;
             if (b.onGround && Math.hypot(b.vx, b.vz) < 0.005) {
                 if (Math.abs(b.vx) < 0.003) b.vx = 0;
                 if (Math.abs(b.vz) < 0.003) b.vz = 0;
@@ -731,7 +737,7 @@ public final class MovePlanner {
 
     /**
      * The path-finder's route ({x, feet y, z} points, block centres, nearest first) as the ticks it takes to walk to each of {@code ts}, by
-     * {@code speed} blocks a tick: along the route to the nearest point on the landing's level within 2 blocks, then straight to it
+     * {@code speed} blocks a tick: along the route to the nearest point on the landing's level within a block, then straight to it
      * ({@code NaN} if the route never comes near it). From the walker at (px, py, pz).
      */
     static double[] routeTicks(double[][] route, double px, double py, double pz, double speed, List<Target> ts) {
@@ -751,7 +757,9 @@ public final class MovePlanner {
             for (int i = 0; i < n; i++) {
                 if (Math.abs(route[i][1] - t.top()) > 0.6) continue;
                 double d = Math.hypot(route[i][0] - t.cx(), route[i][2] - t.cz());
-                if (d > 2) continue;
+                // (within a block: 2 matched a landing inside the marathon's dead-end pocket to the route outside its 1-thick wall, a
+                // "saving" of 120 ticks taken over and over until the walk timed out)
+                if (d > 1.01) continue;
                 double v = (cum[i] + d) / speed;
                 if (Double.isNaN(best) || v < best) best = v;
             }
@@ -765,10 +773,20 @@ public final class MovePlanner {
      * ({@link #leastJumpTicks}); each with the route's ticks to it. Empty on open ground (the route is as short as a jump).
      */
     public static List<Target> shortcutTargets(BodySim.World w, BodySim from, double[][] route, double speed, List<Double> routeTicksOut) {
+        return shortcutTargets(w, from, route, speed, routeTicksOut, Double.NaN, Double.NaN);
+    }
+
+    /**
+     * {@code (gx, gz)}: the goal; a landing must also be 2+ blocks nearer it than {@code from}. Baritone exploring a dead-end pocket walks in and
+     * back out: a jump back toward the mouth "saved" the trip to the end, Baritone then walked in again, and the marathon looped there for 7000
+     * ticks.
+     */
+    public static List<Target> shortcutTargets(BodySim.World w, BodySim from, double[][] route, double speed, List<Double> routeTicksOut, double gx, double gz) {
         List<Target> out = new ArrayList<>();
         if (!routeWinds(route, from.x, from.z, speed)) return out;
         List<Target> ts = targets(w, from, 8, 3, 1);
-        ts.removeIf(t -> t.top() < from.y - MAX_FREE_DROP || !hazardFree(w, from, t));
+        double here = Double.isNaN(gx) ? 0 : Math.hypot(gx - from.x, gz - from.z);
+        ts.removeIf(t -> t.top() < from.y - MAX_FREE_DROP || !hazardFree(w, from, t) || (!Double.isNaN(gx) && here - Math.hypot(gx - t.cx(), gz - t.cz()) < 2));
         double[] rt = routeTicks(route, from.x, from.y, from.z, speed, ts);
         for (int i = 0; i < ts.size(); i++) {
             Target t = ts.get(i);
@@ -811,15 +829,20 @@ public final class MovePlanner {
         double dx = t.cx() - from.x, dz = t.cz() - from.z, d = Math.hypot(dx, dz);
         int top = (int) Math.floor(Math.max(from.y, t.top()) + 1e-6);
         List<double[]> boxes = new ArrayList<>();
-        for (double s = 0; s <= d; s += 0.5) {
-            int x = (int) Math.floor(from.x + dx * s / Math.max(d, 1e-9)), z = (int) Math.floor(from.z + dz * s / Math.max(d, 1e-9));
-            for (int y = top; y >= top - 10; y--) {
-                if (w.harmful(x, y, z)) return false;
-                boxes.clear();
-                w.boxes(x, y, z, boxes);
-                if (!boxes.isEmpty() || w.liquid(x, y, z)) break; // ground (or water) under the line
+        // every quarter block along the line, and a block either side of it (a neo bows out round the wall's end; diagonal lines clip corners)
+        double ux = d < 1e-9 ? 0 : dx / d, uz = d < 1e-9 ? 0 : dz / d;
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (double s = 0; s <= d; s += 0.25)
+            for (double side = -1; side <= 1; side += 1) {
+                int x = (int) Math.floor(from.x + ux * s - uz * side), z = (int) Math.floor(from.z + uz * s + ux * side);
+                if (!seen.add(((long) x << 32) ^ (z & 0xffffffffL))) continue;
+                for (int y = top; y >= top - 10; y--) {
+                    if (w.harmful(x, y, z)) return false;
+                    boxes.clear();
+                    w.boxes(x, y, z, boxes);
+                    if (!boxes.isEmpty() || w.liquid(x, y, z)) break; // ground (or water) under the line
+                }
             }
-        }
         return true;
     }
 
@@ -883,7 +906,8 @@ public final class MovePlanner {
                 w.boxes(x, y, z, boxes);
                 for (double[] b : boxes) {
                     double top = b[4];
-                    if (b[0] > x + 0.2 || b[3] < x + 0.8 || b[2] > z + 0.2 || b[5] < z + 0.8) continue; // too small to walk across
+                    // too small to walk across (a post); half a block or more is (a stair's top half: a staircase is no wall)
+                    if ((Math.min(b[3], x + 1) - Math.max(b[0], x)) * (Math.min(b[5], z + 1) - Math.max(b[2], z)) < 0.49) continue;
                     double[] body = {x + 0.5 - BodySim.HALF, top + 1e-6, z + 0.5 - BodySim.HALF, x + 0.5 + BodySim.HALF, top + BodySim.HEIGHT, z + 0.5 + BodySim.HALF};
                     BodySim.collect(w, body, around);
                     boolean fits = true;
