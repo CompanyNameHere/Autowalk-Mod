@@ -50,6 +50,8 @@ final class AdvancedJump {
     static int made, missed;
     private static Pos goal;
     private static int chain;
+    private static float flick;
+    private static int flickTicks;
 
     static boolean active() {
         return phase != null;
@@ -518,6 +520,14 @@ final class AdvancedJump {
         in.left = k.strafe() > 0;
         in.right = k.strafe() < 0;
         if (k.dyaw() != 0) p.setYRot(p.getYRot() + k.dyaw()); // the flick, in whole mouse counts (the simulation turned by exactly this)
+        if (k.dyaw() != 0) {
+            flick += k.dyaw();
+            flickTicks++;
+        } else if (flickTicks > 0) {
+            AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: flick %.1f deg in %d ticks", flick, flickTicks));
+            flick = 0;
+            flickTicks = 0;
+        }
         // the sprint key, as the simulation presses it (the sprint then starts by vanilla's own rules)
         if (k.sprint() && k.forward() >= 0.8f && !p.horizontalCollision && !p.isSprinting()) p.setSprinting(true);
         shadow.tick(shapes, k.forward(), k.strafe(), k.jump(), k.sprint(), p.getYRot());

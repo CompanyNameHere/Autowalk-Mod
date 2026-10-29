@@ -359,6 +359,23 @@ What made the difference (each found from a death in these runs):
 - **Hunting is opt-in** (`AutowalkConfig.hunt`, default OFF, Travel "Hunt for food", `/autowalk hunt`): it attacked pigs/chickens on a fresh character. The wild harness turns it on.
 - Not done: AutoBoat/AutoBed still set rotations directly (snaps) for placing/boarding.
 
+### Parkour mode vs GrimAC (2026-10-29): clean, nothing to fix
+Simulated jumps (`AdvancedJump`: exact -1/0/1 keys tick by tick, flicks applied with `setYRot` in whole mouse counts, up to 30 deg a tick) on the
+local Paper 1.21.1 + GrimAC 2.3.74 server, every flag printed (my `server/` copy: all `[alert]` thresholds 1:1, verbose to console). Grim flags per run:
+- plain walking (100-block floor, parkour on and off): 0 (one `Timer` x1 at login, before the walk).
+- planned jumps, planner drives the course (courses 1/2/5/6 x3): 0 flags, all ARRIVED; ticks 167-171 / 225-234 / 293-296 / 158-169 (local runs: 164-168 /
+  216-219 / 296-298 / 166-167). Fence posts, walls, iron bars, trapdoor, low ceiling, slabs and both ladders included.
+- Baritone's gap jumps + JumpAssist (`-Pautowalk.parkour.planall=false`, courses 1/2/5/6 x2): 0 flags (c1 210-226, c2 322-338 ticks).
+- flicks: starts facing away (yaw 90/135) and a zigzag course 7: 44 flicks logged (`parkour: flick N deg in T ticks`), up to 180 deg in 6 ticks: 0 flags.
+- positive control `AUTOWALK_ANALOG=1` (skips `asKeys`, analog impulses reach the server): 32 `Simulation` flags on the same 100-block walk. So Grim is live.
+Why it is clean: Grim 2.3.74 has no GCD/sensitivity or snap aim check (only `AimDuplicateLook`); its prediction uses the yaw of the movement packet, and the flick
+is applied in the movement-input event before vanilla's travel, so packet yaw and movement agree; no keys are pressed during a flick tick anyway.
+Not covered: newer Grim builds or other anticheats (Vulcan/Polar have aim heuristics a 30 deg/tick flick may trip; slow the flick, `MovePlanner.TURN_RATE`, if one does).
+Harness: `tools/grimcourse.py build <course> 0 200 <440+40*course>` >> `server/console.txt` builds courses 1/2/5/6/7 (+ a floor at z 395-405 for course 0, see
+`tools/grimrun.sh`); `tools/grimrun.sh <tag> <course> <attempts> [-P...]` (env `YAW=`, `PARKOUR=off`) joins, runs the attempts via joincmd and writes
+`build/grim/<tag>.{client,grim}.log`. joincmd now takes `wait N`, `waitwalk` (prints `[autowalk-join] walk ended STATE after N ticks`, 60 s max) and `quit`,
+and respawns a test player saved dead (a death screen once blocked a run for days). `autowalk goto` takes `x z [y]`.
+
 ## Follow view = a hand on a mouse (`core/MouseHand`, `AutowalkClient.frame`)
 Wanted view change -> whole mouse counts per frame through `player.turn()` (exactly vanilla's mouse path), sensitivity-scaled, sub-count remainder carried, a slight
 wrist arc on sideways sweeps. Measured on a 300-block forest walk: 0% of rotation changes off the mouse grid. `HumanAim.setQuick` = a flick (90 deg ~0.4 s) for: something
