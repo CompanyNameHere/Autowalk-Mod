@@ -9,6 +9,7 @@
 #   CAMERA=THIRD_PERSON_BACK ./verify.sh client   (FIRST_PERSON default; also THIRD_PERSON_FRONT)
 #   WOBBLE=true ./verify.sh client   sweeps the camera +-80 deg while walking (independence stress; looks wild on purpose)
 #   FOLLOW=false ...                 don't let the view follow the travel direction (default in tests: follow, so it looks natural)
+#   BARITONE_JAR=api|unoptimized|standalone|none ./verify.sh client   which Baritone jar the clients install (default api, what players use)
 #   BACKEND=own|baritone ./verify.sh client   which path-finder drives the real client (default auto = Baritone when installed)
 #   CINEMATIC=true TICKRATE=20 DISTANCE=300 ROUTES=1 ./verify.sh world   film the walk with the cinematic camera; screenshots + stats land in build/verify
 #   TIMEOUT=26000 DISTANCE=1500 ./verify.sh world   long routes need a bigger tick budget than the 12000 default
@@ -38,7 +39,7 @@ for layer in "${layers[@]}"; do
     client)   task=runClientSelfTest ;;
     world)    task=runClientWorldTest ;;
   esac
-  ./gradlew --console=plain -q "$task" ${ROUTES:+-Pautowalk.routes=$ROUTES} ${DISTANCE:+-Pautowalk.distance=$DISTANCE} ${SEED:+-Pautowalk.seed=$SEED} ${CAMERA:+-Pautowalk.camera=$CAMERA} ${WOBBLE:+-Pautowalk.wobble=$WOBBLE} ${FOLLOW:+-Pautowalk.follow=$FOLLOW} ${BACKEND:+-Pautowalk.backend=$BACKEND} ${FAST:+-Pautowalk.fast=$FAST} ${PARKOUR:+-Pautowalk.parkour=$PARKOUR} ${CINEMATIC:+-Pautowalk.cinematic=$CINEMATIC} ${TARGET:+-Pautowalk.cinematic.target=$TARGET} ${SHOTS:+-Pautowalk.cinematic.shots=$SHOTS} ${HUDSHOT:+-Pautowalk.hudshot=$HUDSHOT} ${TIMEOUT:+-Pautowalk.timeout=$TIMEOUT} ${TICKRATE:+-Pautowalk.tickRate=$TICKRATE} > "build/logs/$layer.log" 2>&1
+  ./gradlew --console=plain -q "$task" ${ROUTES:+-Pautowalk.routes=$ROUTES} ${DISTANCE:+-Pautowalk.distance=$DISTANCE} ${SEED:+-Pautowalk.seed=$SEED} ${CAMERA:+-Pautowalk.camera=$CAMERA} ${WOBBLE:+-Pautowalk.wobble=$WOBBLE} ${FOLLOW:+-Pautowalk.follow=$FOLLOW} ${BACKEND:+-Pautowalk.backend=$BACKEND} ${FAST:+-Pautowalk.fast=$FAST} ${PARKOUR:+-Pautowalk.parkour=$PARKOUR} ${CINEMATIC:+-Pautowalk.cinematic=$CINEMATIC} ${TARGET:+-Pautowalk.cinematic.target=$TARGET} ${SHOTS:+-Pautowalk.cinematic.shots=$SHOTS} ${HUDSHOT:+-Pautowalk.hudshot=$HUDSHOT} ${TIMEOUT:+-Pautowalk.timeout=$TIMEOUT} ${TICKRATE:+-Pautowalk.tickRate=$TICKRATE} ${BARITONE_JAR:+-Pautowalk.baritoneJar=$BARITONE_JAR} > "build/logs/$layer.log" 2>&1
   grc=$?
   if [ ! -s "build/verify/$layer.jsonl" ]; then
     echo "[$layer] NO RESULTS (gradle exit $grc) - see build/logs/$layer.log"

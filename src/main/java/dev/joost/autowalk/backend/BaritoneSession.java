@@ -548,26 +548,42 @@ final class BaritoneSession implements WalkSession {
     private static java.lang.reflect.Field targetField, rotationField;
     private static boolean reflectionFailed;
 
+    /**
+     * LookBehavior's private look target and the rotation inside it, found by TYPE, not name: the api jar (the one players install) is
+     * obfuscated outside {@code baritone.api}, and there both fields are called "a". The target is the one instance field whose type holds a
+     * {@link baritone.api.utils.Rotation} field (the others are rotations themselves, deques and the aim processor).
+     */
+    private static void findLookFields(Object look) throws NoSuchFieldException {
+        for (var f : look.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+            for (var g : f.getType().getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(g.getModifiers()) || g.getType() != baritone.api.utils.Rotation.class) continue;
+                f.setAccessible(true);
+                g.setAccessible(true);
+                targetField = f;
+                rotationField = g;
+                org.slf4j.LoggerFactory.getLogger("autowalk").info("Baritone look target: {}.{} ({}.{})", look.getClass().getName(), f.getName(),
+                        f.getType().getName(), g.getName());
+                return;
+            }
+        }
+        throw new NoSuchFieldException("no look target field in " + look.getClass().getName());
+    }
+
     /** The rotation Baritone moves by this tick (its look target), or null if it has none (it then moves by the player's own rotation). */
     private float[] baritoneRotation() {
         if (reflectionFailed) return null;
         try {
             Object look = baritone.getLookBehavior();
-            if (targetField == null) {
-                targetField = look.getClass().getDeclaredField("target");
-                targetField.setAccessible(true);
-            }
+            if (targetField == null) findLookFields(look);
             Object target = targetField.get(look);
             if (target == null) return null;
-            if (rotationField == null) {
-                rotationField = target.getClass().getDeclaredField("rotation");
-                rotationField.setAccessible(true);
-            }
             var r = (baritone.api.utils.Rotation) rotationField.get(target);
             return r == null ? null : new float[] {r.getYaw(), r.getPitch()};
         } catch (ReflectiveOperationException | RuntimeException e) { // another Baritone build: keep its own free look
             reflectionFailed = true;
             log("human look unavailable (" + e + ")");
+            org.slf4j.LoggerFactory.getLogger("autowalk").warn("human look unavailable with this Baritone build: {}", e.toString());
             return null;
         }
     }
@@ -658,13 +674,11 @@ final class BaritoneSession implements WalkSession {
         if (reflectionFailed) return;
         try {
             Object look = baritone.getLookBehavior();
-            if (targetField == null) {
-                targetField = look.getClass().getDeclaredField("target");
-                targetField.setAccessible(true);
-            }
+            if (targetField == null) findLookFields(look);
             targetField.set(look, null);
         } catch (ReflectiveOperationException | RuntimeException e) {
             reflectionFailed = true;
+            org.slf4j.LoggerFactory.getLogger("autowalk").warn("human look unavailable with this Baritone build: {}", e.toString());
         }
     }
 

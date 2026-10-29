@@ -109,14 +109,19 @@ public final class AutowalkClient {
     private static WorldView walkView;
     private static int walkRadius = 1;
 
+    private static boolean wrongJarTold;
+
     private static WalkSession newSession(WorldView view, Pos goal, int radius, boolean chatty) {
         AutowalkConfig.Backend wanted = AutowalkConfig.backend;
         boolean useBaritone = wanted == AutowalkConfig.Backend.BARITONE
                 || (wanted == AutowalkConfig.Backend.AUTO && BaritoneLoader.available());
-        if (useBaritone && !BaritoneLoader.available()) {
+        if (wanted != AutowalkConfig.Backend.OWN && BaritoneLoader.wrongJar() && !wrongJarTold) { // standalone Baritone: tell once
+            wrongJarTold = true;
+            notice("Wrong Baritone jar (standalone): install " + BaritoneLoader.API_JAR);
+        } else if (useBaritone && !BaritoneLoader.available()) {
             if (chatty) notice("Baritone is not installed: using the built-in pathfinder");
-            useBaritone = false;
         }
+        if (!BaritoneLoader.available()) useBaritone = false;
         return useBaritone ? BaritoneLoader.create(goal, radius) : new OwnSession(view, goal, radius);
     }
 
