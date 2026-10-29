@@ -113,6 +113,9 @@ final class JumpAssist {
         if (!AutowalkConfig.parkour || jump != null || !p.onGround() || p.isInWater() || walkMisses >= 3) return false;
         // stop first, then work out the jump (planned while still sliding from a landing, the run-up back-step carried the walker off a pillar)
         if (settled < 3) return false;
+        // stuck among monsters (Baritone's avoidance found no way past them): standing to plan and run up a jump is when they hit
+        // (both no-shield nights died on a snowy ridge at x ~1810-1845, re-planning jumps with zombies 1-2 blocks away)
+        if (monsterNear(p, 6)) return false;
         feetY = Mth.floor(p.getY() + 0.1);
         int maxDamage = 0; // even with no other way on, never a landing that hurts (down 3+); the walk then ends "no path" and the player decides
         // fences, slabs, ladders around: the whole-block model does not hold there; simulate the real shapes instead (once per spot)
@@ -274,6 +277,12 @@ final class JumpAssist {
         if (AutoFight.active() || AutoFight.collecting() || AutoFight.hunting() || AutoShield.active() || AutoEat.busy()) return false;
         return p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(24), e -> e.isAlive()
                 && e instanceof net.minecraft.world.entity.monster.Enemy && (e.distanceToSqr(p) < 100 || e instanceof net.minecraft.world.entity.monster.RangedAttackMob)).isEmpty();
+    }
+
+    /** A monster (melee or not) within r blocks. */
+    static boolean monsterNear(LocalPlayer p, double r) {
+        return !p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(r), e -> e.isAlive()
+                && e instanceof net.minecraft.world.entity.monster.Enemy && e.distanceToSqr(p) < r * r).isEmpty();
     }
 
     /** A jump is being played (run-up, flight, landing): the shield, fight-back and meals wait (using an item slows the body mid-jump). */

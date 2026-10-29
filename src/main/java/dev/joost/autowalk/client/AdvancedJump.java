@@ -269,6 +269,7 @@ final class AdvancedJump {
         MovePlanner.turnStep = dev.joost.autowalk.core.MouseHand.degreesPerCount(Minecraft.getInstance().options.sensitivity().get());
         chain = 0;
         moves = 0;
+        retries = 0;
         return begin(p, goal);
     }
 
@@ -466,7 +467,8 @@ final class AdvancedJump {
                 }
                 if (still >= 3) { // nothing ready on landing: work it out from the standstill; nothing to jump to = back to the path-finder
                     // (off the course, open ground, or monsters about: back to the path-finder too; the greedy chain toward the goal ignored its route)
-                    if (!again && (!JumpAssist.calm(p) || !parkourSpot(new McShapes(p.level()), fromPlayer(p)))) {
+                    // a re-plan of the same jump only twice and never with a monster close (it pushes the walker off every plan: 10 in a row, hit each time)
+                    if (again ? (++retries > 2 || JumpAssist.monsterNear(p, 6)) : (!JumpAssist.calm(p) || !parkourSpot(new McShapes(p.level()), fromPlayer(p)))) {
                         AutowalkClient.debugLine("parkour: off the course, walking on");
                         phase = null;
                         return false;
@@ -485,6 +487,8 @@ final class AdvancedJump {
     private static double spotY;
     /** SETTLE to plan the same jump again (moved while it was worked out), not to go on from a landing. */
     private static boolean again;
+    /** Re-plans of the same jump since the planner took over. */
+    private static int retries;
 
     /** Playing a jump's keys: the shield, a fight or a meal must not take the hands now (it slows the body and the jump comes down short). */
     static boolean running() {
