@@ -562,6 +562,18 @@ Results (seed 147322246, 20 TPS, ticks, all 0 damage unless said; machine heavil
 Earlier parkour nights (night19-21): shield 3/3, no shield 2/3. Without parkour no shield had 3/3. So parkour mode is still NOT for night walks
 without a shield; it stays off by default. Unrelated, seen once: the no-shield baseline fell out of its only boat (x ~932-968) and swam ~20 minutes.
 
+### Parkour that looks human (2026-10-30)
+- **The script's turn is a hand's flick** (`core/Flick`, `FlickTest`): a minimum-jerk primary movement (bell-shaped speed) that lands 6 % short to
+  3 % past, then a small correction onto the exact yaw; 90 deg ~0.4 s (9 ticks), 5 deg ~0.2 s (`MovePlanner.turnTicks`; it was 30 deg a tick, so
+  90 deg in 3). Played per RENDERED FRAME in whole mouse counts through `player.turn()` (`AdvancedJump.turnFrame` from `AutowalkClient.frame`);
+  before, the view jumped once per tick (a 20 Hz stutter on screen). The simulation presses no keys while it turns, so the path of the turn is
+  free: each tick only catches up what the frames have not done (low FPS, follow view off), and the turn is complete at the first tick with keys.
+  `-Dautowalk.parkour.humanturn=false` = the old flick (A/B). Debug: "parkour: turn N counts in T ticks" / "last turn moved .. in F frames".
+- **The eyes move during a jump** (pitch only: nothing in vanilla's movement reads it): on the landing while running and flying, down at the blocks
+  ahead (28 deg) while standing to work one out, through the same `HumanAim` + `MouseHand` as the follow view. The yaw still holds still where the
+  script needs it (THINK, SETTLE, spot steps, the run and flight).
+- Cost (finish goal, 1 run each): course 1 167-171 -> 174 ticks, course 5 256 -> 266, course 7 173-174 -> 154; 0 falls, 0 misses.
+
 ### Long course (course 4) and what it taught (`-Pautowalk.parkour.course=4`)
 - `clienttest/ParkourCourse.generated`: seeded (`-Pautowalk.parkour.seed=`, `.length=` default 60) course of obstacles a player can make by the run-up they get: level gaps 1-4,
   up 1 across 1-3, down 1-2 across 1-4, diagonal gaps (landing 1-2 to the side), pillars, 1-wide beams, landings 1x1..3x3, turns; no walk-round. Pads never touch earlier ones.

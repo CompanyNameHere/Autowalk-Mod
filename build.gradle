@@ -39,7 +39,7 @@ neoForge {
             jvmArguments.add '-XX:TieredStopAtLevel=1'
             systemProperty 'autowalk.selftest', 'true'
             systemProperty 'autowalk.mousecancel', '0'   // a hand resting on the mouse must not abort a test
-            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall', 'parkour.simshortcuts'].each { k ->
+            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall', 'parkour.simshortcuts', 'parkour.humanturn'].each { k ->
                 if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
             }
             systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path

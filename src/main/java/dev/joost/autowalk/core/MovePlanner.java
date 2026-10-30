@@ -57,6 +57,16 @@ public final class MovePlanner {
     /** The fastest flick: degrees a tick (600 a second, a parkour player's snap). */
     static final double TURN_RATE = Double.parseDouble(System.getProperty("autowalk.parkour.turnrate", "30"));
 
+    /** -Dautowalk.parkour.humanturn=false: the old flick at TURN_RATE a tick (A/B); otherwise a hand's flick ({@link Flick}: 90 deg ~0.4 s). */
+    static final boolean HUMAN_TURN = !"false".equals(System.getProperty("autowalk.parkour.humanturn"));
+
+    /** Ticks a script's turn by {@code counts} mouse counts takes. */
+    static int turnTicks(int counts) {
+        if (counts == 0) return 0;
+        double deg = Math.abs(counts * turnStep);
+        return HUMAN_TURN ? Flick.ticks(deg) : (int) Math.ceil(deg / TURN_RATE);
+    }
+
     /** Mouse counts of tick {@code i} of an {@code n}-tick turn by {@code counts} (spread evenly, whole counts). */
     static int countsAt(int counts, int n, int i) {
         return Math.round((float) counts * (i + 1) / n) - Math.round((float) counts * i / n);
@@ -121,6 +131,11 @@ public final class MovePlanner {
 
         public boolean done() {
             return phase == Phase.DONE;
+        }
+
+        /** The last keys were a tick of the turn (the view may move any way meanwhile: only where it ends up counts). */
+        public boolean turning() {
+            return phase == Phase.TURN;
         }
 
         public boolean airborne() {
@@ -494,7 +509,7 @@ public final class MovePlanner {
             float aim = toward + d;
             int in = d > 0 ? 1 : -1; // aimed out to the right (+): back in with A (left), and the other way round
             int counts = (int) Math.round(wrap(aim - start.yaw) / turnStep);
-            int turnTicks = counts == 0 ? 0 : (int) Math.ceil(Math.abs(counts * turnStep) / TURN_RATE);
+            int turnTicks = turnTicks(counts);
             float yaw = (float) (start.yaw + counts * turnStep);
             double floor = Math.min(start.y, g.top()) - 2.5;
             double ax = -Math.sin(Math.toRadians(yaw)), az = Math.cos(Math.toRadians(yaw));
@@ -598,9 +613,9 @@ public final class MovePlanner {
     }
 
     static Plan search(BodySim.World w, BodySim start, List<Target> targets, float aim, boolean ladderNear, long deadline, int maxTicks, int[] backs, int[] releases, int maxRun) {
-        // the turn from where the view is, in whole mouse counts, at most TURN_RATE a tick, no keys meanwhile
+        // the turn from where the view is, in whole mouse counts, as a hand flicks it (turnTicks), no keys meanwhile
         int counts = (int) Math.round(wrap(aim - start.yaw) / turnStep);
-        int turnTicks = counts == 0 ? 0 : (int) Math.ceil(Math.abs(counts * turnStep) / TURN_RATE);
+        int turnTicks = turnTicks(counts);
         float yaw = (float) (start.yaw + counts * turnStep);
         double floor = start.y;
         for (Target g : targets) floor = Math.min(floor, g.top());

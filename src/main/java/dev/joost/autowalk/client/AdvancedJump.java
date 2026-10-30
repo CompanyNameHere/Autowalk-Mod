@@ -79,6 +79,41 @@ final class AdvancedJump {
         return phase == Phase.THINK || phase == Phase.RUN || phase == Phase.SETTLE || phase == Phase.SPOT || phase == Phase.WALK;
     }
 
+    /**
+     * The script's turn, played the way a hand moves a mouse: whole counts per rendered frame along a {@link dev.joost.autowalk.core.Flick}
+     * (it used to be one jump of the view per tick, 30 deg at a time: a 20 Hz stutter on screen). The simulation pressed no keys while it
+     * turns, so only the end matters; it is complete at the first tick with keys whatever the frame rate.
+     */
+    private static int turnTotal, turnDone, turnTicks;
+    private static long turnT0 = -1;
+    private static double turnMiss, turnShare;
+    /** The turn's counts moved by rendered frames and by ticks (catch-up), and the frames it moved in: logged per jump. */
+    private static int turnByFrames, turnByTicks, turnFrames;
+    private static final java.util.Random turnRng = new java.util.Random(0x7A11L ^ System.nanoTime());
+
+    /** Mouse counts for this frame of the script's turn (0 when not turning). Render thread. */
+    static int turnFrame(LocalPlayer p, float partialTick) {
+        if (phase != Phase.RUN || turnT0 < 0 || turnDone == turnTotal) return 0;
+        int c = turnToward(p, (p.tickCount - turnT0 + partialTick) / Math.max(1, turnTicks));
+        if (c != 0) { turnFrames++; turnByFrames += Math.abs(c); }
+        return c;
+    }
+
+    private static int turnToward(LocalPlayer p, double share) {
+        share = Math.max(share, turnShare); // (a tick never undoes what the frames already did)
+        turnShare = share;
+        int want = (int) Math.round(turnTotal * dev.joost.autowalk.core.Flick.at(share, turnMiss));
+        int c = want - turnDone;
+        turnDone = want;
+        return c;
+    }
+
+    /** Where the eyes look during a jump: the landing (the pitch is free, nothing in the physics reads it), or null. */
+    static double[] lookPoint() {
+        var pl = plan;
+        return phase == Phase.RUN && pl != null ? new double[] {pl.target().cx(), pl.target().top(), pl.target().cz()} : null;
+    }
+
     static void cancel() {
         if (future != null) future.cancel(true);
         if (nextFuture != null) nextFuture.cancel(true);
@@ -731,6 +766,16 @@ final class AdvancedJump {
         visited.add(blockKey(new MovePlanner.Target(p.getBlockX(), fy, p.getBlockZ(), p.getY(), p.getX(), p.getZ())));
         hinted = null; // found one
         runner = new MovePlanner.Runner(plan.script());
+        turnTotal = plan.script().turnCounts();
+        turnTicks = plan.script().turnTicks();
+        if (turnTicks > 0) AutowalkClient.debugLine("parkour: turn " + turnTotal + " counts in " + turnTicks + " ticks");
+        if (turnByFrames + turnByTicks > 0)
+            AutowalkClient.debugLine("parkour: last turn moved " + turnByFrames + " counts in " + turnFrames + " frames, " + turnByTicks + " at ticks");
+        turnByFrames = turnByTicks = turnFrames = 0;
+        turnDone = 0;
+        turnShare = 0;
+        turnT0 = -1;
+        turnMiss = dev.joost.autowalk.core.Flick.overshoot(turnRng.nextDouble());
         BodySim now = fromPlayer(p);
         shadow = now.copy();
         drift = 0;
@@ -932,10 +977,23 @@ final class AdvancedJump {
         in.down = k.forward() < 0;
         in.left = k.strafe() > 0;
         in.right = k.strafe() < 0;
-        if (k.dyaw() != 0) p.setYRot(p.getYRot() + k.dyaw()); // the flick, in whole mouse counts (the simulation turned by exactly this)
+        // the flick, in whole mouse counts (the simulation ends up turned by exactly this): frames move the view along it; here only what the
+        // frames have not done yet by this tick (a low frame rate, follow view off), and all of it by the first tick with keys
+        if (runner.turning() && turnTicks > 0) {
+            if (turnT0 < 0) turnT0 = p.tickCount;
+            applyCounts(p, turnToward(p, (double) (p.tickCount - turnT0) / turnTicks));
+        } else if (turnDone != turnTotal) {
+            applyCounts(p, turnTotal - turnDone);
+            turnDone = turnTotal;
+        }
         // the sprint key, as the simulation presses it (the sprint then starts by vanilla's own rules)
         if (k.sprint() && k.forward() >= 0.8f && !p.horizontalCollision && !p.isSprinting()) p.setSprinting(true);
         shadow.tick(shapes, k.forward(), k.strafe(), k.jump(), k.sprint(), p.getYRot());
+    }
+
+    private static void applyCounts(LocalPlayer p, int counts) {
+        turnByTicks += Math.abs(counts);
+        if (counts != 0) p.turn(counts * MovePlanner.turnStep / 0.15, 0);
     }
 
     private static double sq(double d) {

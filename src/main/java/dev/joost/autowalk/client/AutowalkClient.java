@@ -542,7 +542,23 @@ public final class AutowalkClient {
             mouseHand.reset();
             return;
         }
-        if (AdvancedJump.frozen()) return; // an advanced jump's script was worked out for exactly this yaw: the mouse rests
+        if (AdvancedJump.frozen()) {
+            // an advanced jump's script was worked out for exactly this yaw: the hand turns only as the script says (its flick, along a human
+            // movement frame by frame), but the eyes are free to go up and down (nothing in the physics reads the pitch): on the landing during
+            // a jump, down at the ground ahead while sizing one up, as a parkour player looks
+            viewClock += Math.min(0.1, event.getPartialTick().getRealtimeDeltaTicks() / 20.0);
+            int cx = AdvancedJump.turnFrame(p, event.getPartialTick().getGameTimeDeltaPartialTick(true));
+            double[] at = AdvancedJump.lookPoint();
+            double dist = at == null ? 0 : Math.hypot(at[0] - p.getX(), at[2] - p.getZ());
+            double pitchTarget = at == null ? SIZING_UP_PITCH : dist < 0.8 ? p.getXRot()
+                    : Math.max(-30, Math.min(70, Math.toDegrees(Math.atan2(p.getEyeY() - at[1], dist))));
+            pitchAim.setQuick(true);
+            double pitch = pitchAim.update(viewClock, p.getXRot(), pitchTarget);
+            double step = dev.joost.autowalk.core.MouseHand.degreesPerCount(mc.options.sensitivity().get());
+            int[] c = mouseHand.counts(0, pitch - p.getXRot(), step);
+            if (cx != 0 || c[1] != 0) p.turn(cx * dev.joost.autowalk.core.MovePlanner.turnStep / 0.15, c[1] * step / 0.15);
+            return;
+        }
         boolean override = lookOverride != null && p.tickCount - lookOverrideTick <= 1;
         // Tight, thorny spot (berry bushes, cactus, magma, lava within 2 blocks): look exactly where the next step goes, as a person would,
         // so plain W moves precisely. Looking 8 steps ahead there turned the needed direction into a diagonal key press and the walker
@@ -600,6 +616,9 @@ public final class AutowalkClient {
         int[] c = mouseHand.counts(net.minecraft.util.Mth.wrapDegrees(yaw - p.getYRot()), pitch - p.getXRot(), step);
         if (c[0] != 0 || c[1] != 0) p.turn(c[0] * step / 0.15, c[1] * step / 0.15);
     }
+
+    /** Pitch while standing to work out a parkour jump: down at the blocks ahead. */
+    private static final double SIZING_UP_PITCH = 28;
 
     private static final dev.joost.autowalk.core.MouseHand mouseHand = new dev.joost.autowalk.core.MouseHand(VIEW_SEED ^ 0x5DEECE66DL);
 
