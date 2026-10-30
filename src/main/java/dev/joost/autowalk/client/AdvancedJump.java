@@ -107,15 +107,134 @@ final class AdvancedJump {
                     if (s.isAir()) continue;
                     if (s.is(BlockTags.CLIMBABLE)) return true;
                     var shape = s.getCollisionShape(level, c);
-                    if (!shape.isEmpty() && !net.minecraft.world.level.block.Block.isShapeFullBlock(shape)) return true;
+                    if (!shape.isEmpty() && !net.minecraft.world.level.block.Block.isShapeFullBlock(shape) && !groundLike(shape)) return true;
                 }
         return false;
     }
 
-    /** Standing on a platform of under 40 blocks (a parkour course's pad, not open ground): the planner jumps from here, Baritone walks open ground. */
-    static boolean smallPlatform(LocalPlayer p) {
-        var w = new McShapes(p.level());
-        return platform(w, fromPlayer(p)).size() < 40;
+    /**
+     * Ground as far as jumping goes: one box over the whole footprint (a 1/16 inset allowed) from the bottom to 13/16 or more. Dirt paths,
+     * farmland, mud, soul sand, chests, honey. As odd blocks they made the planner take over on every village path (village 300 blocks east:
+     * 1579 ticks without parkour mode, 2294 with) and the whole-block jumps refused them as landings.
+     */
+    static boolean groundLike(net.minecraft.world.phys.shapes.VoxelShape shape) {
+        if (shape.isEmpty()) return false;
+        var boxes = shape.toAabbs();
+        if (boxes.size() != 1) return false;
+        var b = boxes.get(0);
+        return groundLike(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ);
+    }
+
+    private static boolean groundLike(double x0, double y0, double z0, double x1, double y1, double z1) {
+        double e = 1.0 / 16 + 1e-6;
+        return x0 <= e && z0 <= e && x1 >= 1 - e && z1 >= 1 - e && y0 <= 1e-6 && y1 >= 13.0 / 16 - 1e-6 && y1 <= 1 + 1e-6;
+    }
+
+    /** {@link #groundLike} for one block's boxes in world coordinates (a {@link McShapes} read). */
+    private static boolean groundLike(double[][] bs, int x, int y, int z) {
+        if (bs.length != 1) return false;
+        double[] b = bs[0];
+        return groundLike(b[0] - x, b[1] - y, b[2] - z, b[3] - x, b[4] - y, b[5] - z);
+    }
+
+    /** Walk-region size under which the walker is on an island: somewhere only a jump leaves (a course's pad, a pillar, a peak). */
+    private static final int ISLAND = 40;
+    private static long islandKey = Long.MIN_VALUE;
+    private static boolean islandWas;
+
+    /** {@link #island(McShapes, BodySim)} for the real walker (cached per block stood on). */
+    static boolean island(LocalPlayer p) {
+        long k = ((long) p.getBlockX() << 38) ^ ((long) (Mth.floor(p.getY() * 16) & 0xfff) << 26) ^ (p.getBlockZ() & 0x3ffffff);
+        if (k != islandKey) {
+            islandKey = k;
+            islandWas = island(new McShapes(p.level()), fromPlayer(p));
+        }
+        return islandWas;
+    }
+
+    /**
+     * On an island: under 40 surfaces reachable from the feet by walking (a step up of a block, a drop of up to 3), none further than 8 blocks.
+     * The walker's platform alone (blocks with the same top) was "small" on every hill terrace and beside village paths (tops 1/16 apart), and
+     * the planner then chain-jumped open country greedily toward the goal past the path-finder's route (a 5000-block night ended "no path" in the
+     * canyon at x 2660 that way). Reads only {@code w} (a worker thread may call it with a fetched cache).
+     */
+    static boolean island(McShapes w, BodySim at) {
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        java.util.ArrayDeque<double[]> q = new java.util.ArrayDeque<>(); // x, z, top
+        int x0 = (int) Math.floor(at.x), z0 = (int) Math.floor(at.z);
+        for (double dx = -0.3; dx <= 0.3; dx += 0.6)
+            for (double dz = -0.3; dz <= 0.3; dz += 0.6) q.add(new double[] {Math.floor(at.x + dx), Math.floor(at.z + dz), at.y});
+        List<double[]> tops = new java.util.ArrayList<>();
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        while (!q.isEmpty()) {
+            double[] n = q.poll();
+            int x = (int) n[0], z = (int) n[1];
+            long k = ((long) x << 38) ^ ((long) (Math.round(n[2] * 16) & 0xfff) << 26) ^ (z & 0x3ffffff);
+            if (!seen.add(k)) continue;
+            if (Math.max(Math.abs(x - x0), Math.abs(z - z0)) > 8 || seen.size() >= ISLAND) return false;
+            for (int[] d : dirs) {
+                tops.clear();
+                surfaces(w, x + d[0], z + d[1], n[2] - 3.01, n[2] + 1.01, tops);
+                for (double[] t : tops) q.add(new double[] {x + d[0], z + d[1], t[0]});
+            }
+        }
+        return true;
+    }
+
+    /** Box tops in column (x, z) between lo and hi with room above for a standing body (1.8). */
+    private static void surfaces(McShapes w, int x, int z, double lo, double hi, List<double[]> out) {
+        for (int y = (int) Math.floor(lo) - 1; y <= (int) Math.floor(hi); y++)
+            for (double[] b : w.boxesAt(x, y, z)) {
+                double t = b[4];
+                if (t < lo || t > hi) continue;
+                boolean room = true;
+                for (int yy = (int) Math.floor(t); yy <= (int) Math.floor(t + 1.8) && room; yy++)
+                    for (double[] c : w.boxesAt(x, yy, z)) if (c[1] < t + 1.8 - 1e-6 && c[4] > t + 1e-6) room = false;
+                if (room) out.add(new double[] {t});
+            }
+    }
+
+    /** Standing on something whose collision is not a block ({@link #onOddBlock}), from a block cache (worker thread safe). */
+    private static boolean onOdd(McShapes w, BodySim at) {
+        int y0 = (int) Math.floor(at.y - 0.01);
+        for (int y = y0; y >= y0 - 1; y--)
+            for (double dx = -0.3; dx <= 0.3; dx += 0.3)
+                for (double dz = -0.3; dz <= 0.3; dz += 0.3) {
+                    int x = (int) Math.floor(at.x + dx), z = (int) Math.floor(at.z + dz);
+                    double[][] bs = w.boxesAt(x, y, z);
+                    boolean top = false;
+                    for (double[] b : bs) top |= Math.abs(b[4] - at.y) < 1e-3;
+                    if (!top) continue;
+                    return !groundLike(bs, x, y, z) || w.climbable(x, y, z);
+                }
+        return false;
+    }
+
+    /** A spot the simulation's jumps are for (an island, or on something that is not a block); elsewhere the path-finder walks. */
+    static boolean parkourSpot(McShapes w, BodySim at) {
+        return onOdd(w, at) || island(w, at);
+    }
+
+    /** Why the planner took over here, for the debug line: the first odd block around, and the size of the platform stood on. */
+    static String why(LocalPlayer p) {
+        var level = p.level();
+        var c = new BlockPos.MutableBlockPos();
+        int bx = p.getBlockX(), by = p.getBlockY(), bz = p.getBlockZ();
+        String odd = "none";
+        for (int x = bx - 6; x <= bx + 6 && odd.equals("none"); x++)
+            for (int z = bz - 6; z <= bz + 6 && odd.equals("none"); z++)
+                for (int y = by - 3; y <= by + 3; y++) {
+                    var s = level.getBlockState(c.set(x, y, z));
+                    if (s.isAir()) continue;
+                    var shape = s.getCollisionShape(level, c);
+                    if (s.is(BlockTags.CLIMBABLE) || (!shape.isEmpty() && !net.minecraft.world.level.block.Block.isShapeFullBlock(shape) && !groundLike(shape))) {
+                        odd = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath() + "@" + x + "," + y + "," + z;
+                        break;
+                    }
+                }
+        var under = level.getBlockState(BlockPos.containing(p.getX(), p.getY() - 0.01, p.getZ()));
+        return (island(p) ? "island" : "open ground") + ", platform " + platform(new McShapes(level), fromPlayer(p)).size() + ", on " + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(under.getBlock()).getPath()
+                + ", odd " + odd;
     }
 
     /** Standing on a block whose collision is not whole (a Baritone walk from there walked straight off fence posts and iron bars). */
@@ -130,7 +249,7 @@ final class AdvancedJump {
                     var st = level.getBlockState(q);
                     var shape = st.getCollisionShape(level, q);
                     if (shape.isEmpty() || Math.abs(q.getY() + shape.max(net.minecraft.core.Direction.Axis.Y) - p.getY()) > 1e-3) continue;
-                    return !st.isCollisionShapeFullBlock(level, q);
+                    return !st.isCollisionShapeFullBlock(level, q) && !groundLike(shape);
                 }
         return false;
     }
@@ -187,6 +306,7 @@ final class AdvancedJump {
         MovePlanner.turnStep = dev.joost.autowalk.core.MouseHand.degreesPerCount(Minecraft.getInstance().options.sensitivity().get());
         chain = 0;
         moves = 0;
+        retries = 0;
         return begin(p, goal);
     }
 
@@ -390,6 +510,7 @@ final class AdvancedJump {
         }, POOL);
         phase = Phase.THINK;
         ticks = 0;
+        again = false;
         return true;
     }
 
@@ -475,6 +596,7 @@ final class AdvancedJump {
                     phase = Phase.SETTLE;
                     ticks = 0;
                     still = 0;
+                    again = true;
                     return true;
                 }
                 if (plan == null) { // nothing from here: from another spot on this platform? (a player steps to a better take-off first)
@@ -560,6 +682,14 @@ final class AdvancedJump {
                     return false;
                 }
                 if (still >= 3) { // nothing ready on landing: work it out from the standstill; nothing to jump to = back to the path-finder
+                    // (off the course, open ground, or monsters about: back to the path-finder too; the greedy chain toward the goal ignored its route)
+                    // a re-plan of the same jump only twice and never with a monster close (it pushes the walker off every plan: 10 in a row, hit each time)
+                    if (again ? (++retries > 2 || JumpAssist.monsterNear(p, 6)) : (!JumpAssist.calm(p) || !parkourSpot(new McShapes(p.level()), fromPlayer(p)))) {
+                        AutowalkClient.debugLine("parkour: off the course, walking on");
+                        phase = null;
+                        return false;
+                    }
+                    again = false;
                     if (begin(p, goal) || relaxedBegin(p)) return true;
                     handingBack(p);
                     phase = null;
@@ -574,6 +704,15 @@ final class AdvancedJump {
     private static double spotY, walkX, walkZ;
     /** Landings for the plan from a spot just stepped to: those it was checked against. */
     private static List<MovePlanner.Target> spotTargets;
+    /** SETTLE to plan the same jump again (moved while it was worked out), not to go on from a landing. */
+    private static boolean again;
+    /** Re-plans of the same jump since the planner took over. */
+    private static int retries;
+
+    /** Playing a jump's keys: the shield, a fight or a meal must not take the hands now (it slows the body and the jump comes down short). */
+    static boolean running() {
+        return phase == Phase.RUN;
+    }
 
     /** The real walker is the state the simulation predicted (within 5 mm and 2 mm a tick: plans hold for 3 cm off; 1 mm turned a 2 mm landing away). */
     private static boolean matches(BodySim a, BodySim b) {
@@ -603,6 +742,7 @@ final class AdvancedJump {
         // (on a route away from the goal the next landing is the route's: worked out in the air toward the goal it jumped straight back)
         if (predicted == null || goal == null || routed) return;
         nextShapes = fetched(p.level(), predicted.x, predicted.y, predicted.z);
+        if (!parkourSpot(nextShapes, predicted)) return; // lands on open ground: the path-finder walks on from there
         final McShapes w = nextShapes;
         final BodySim from = predicted.copy();
         final Pos g = goal;
@@ -755,6 +895,7 @@ final class AdvancedJump {
         drift = Math.max(drift, off);
         if (off > 0.08 && p.onGround() && !runner.airborne()) { // reality left the plan before the jump: stop, work it out again from a standstill
             AutowalkClient.debugLine("parkour: not where the plan said before the jump, stopping");
+            again = true;
             phase = Phase.SETTLE;
             ticks = 0;
             still = 0;
@@ -767,7 +908,7 @@ final class AdvancedJump {
         var k = runner.next(p.onGround(), p.onClimbable(), Math.hypot(v.x, v.z));
         if (k == null) { // landed: straight into the next jump if it is ready and reality is where the simulation said (no idle tick, momentum kept)
             var next = nextFuture != null && nextFuture.isDone() ? result(nextFuture) : null;
-            if (next != null && predicted != null && matches(fromPlayer(p), predicted)) {
+            if (next != null && predicted != null && matches(fromPlayer(p), predicted) && JumpAssist.calm(p)) {
                 made++;
                 AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: jump made, straight on (%d ticks, drift %.3f)", ticks, drift));
                 shapes = nextShapes;

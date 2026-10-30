@@ -72,7 +72,8 @@ final class JumpAssist {
             boolean whole(int x, int y, int z) {
                 return wholes.computeIfAbsent(key(x, y, z), k -> {
                     var pos = new net.minecraft.core.BlockPos(x, y, z);
-                    return p.level().getBlockState(pos).isCollisionShapeFullBlock(p.level(), pos);
+                    var st = p.level().getBlockState(pos);
+                    return st.isCollisionShapeFullBlock(p.level(), pos) || AdvancedJump.groundLike(st.getCollisionShape(p.level(), pos));
                 });
             }
 
@@ -112,13 +113,16 @@ final class JumpAssist {
         if (!AutowalkConfig.parkour || jump != null || !p.onGround() || p.isInWater() || walkMisses >= 3 || AutoEat.busy()) return false; // (not mid-meal)
         // stop first, then work out the jump (planned while still sliding from a landing, the run-up back-step carried the walker off a pillar)
         if (settled < 3) return false;
+        // stuck among monsters (Baritone's avoidance found no way past them): standing to plan and run up a jump is when they hit
+        // (both no-shield nights died on a snowy ridge at x ~1810-1845, re-planning jumps with zombies 1-2 blocks away)
+        if (monsterNear(p, 6)) return false;
         feetY = Mth.floor(p.getY() + 0.1);
         int maxDamage = 0; // even with no other way on, never a landing that hurts (down 3+); the walk then ends "no path" and the player decides
         // fences, slabs, ladders around: the whole-block model does not hold there; simulate the real shapes instead (once per spot)
         long here = key(p.getBlockX(), feetY, p.getBlockZ()) ^ ((long) goal.x() * 31 + goal.z());
-        if (here != advTried && (AdvancedJump.advancedArea(p) || (PLAN_ALL && AdvancedJump.smallPlatform(p)))) {
+        if (here != advTried && (AdvancedJump.advancedArea(p) || (PLAN_ALL && AdvancedJump.island(p)))) {
             advTried = here;
-            if (AdvancedJump.start(p, goal)) return true;
+            if (AdvancedJump.start(p, goal)) return takenOver(p, "stuck");
         }
         var g = ground(p, false);
         // first a route through the platforms around (a chain of jumps, even one that starts away from the goal), worked out once per spot;
@@ -230,22 +234,21 @@ final class JumpAssist {
         // (every tick while a shortcut is being weighed: its answer is acted on at once, the walker moves on meanwhile)
         if (!AutowalkConfig.parkour || !SHORTCUTS || jump != null || walkMisses >= 3 || AutoEat.busy()
                 || (++shortcutClock % 5 != 0 && AutowalkClient.walkAge(p) >= 12 && !AdvancedJump.weighing())) return false;
-        // standing still among fences, ladders, slabs (the start of a walk, Baritone thinking): our planner at once, before Baritone gets stuck
-        // (at the very start of a walk too: with its path cached Baritone set off before the walker had stood still 3 ticks)
+        // standing still on a course (an island, or on a post, bars, a ladder's top: the start of a walk, Baritone thinking): our planner at once,
+        // before Baritone gets stuck (at the very start of a walk too: with its path cached Baritone set off before the walker had stood still 3 ticks).
+        // Not merely near odd blocks, and not on open ground: dirt paths and farmland made it take over all through villages, and a takeover
+        // on a hill terrace chain-jumped the country past the path-finder's route. Not with monsters about or a fight on either.
         var v = p.getDeltaMovement();
         boolean fresh = AutowalkClient.walkAge(p) < 12 && Math.hypot(v.x, v.z) < 0.005;
         if ((settled >= 3 || fresh) && p.onGround()) {
             int feet = Mth.floor(p.getY() + 0.1);
             long here = key(p.getBlockX(), feet, p.getBlockZ()) ^ ((long) s.goal().x() * 31 + s.goal().z());
-            if (here != advTried && (AdvancedJump.advancedArea(p) || (PLAN_ALL && AdvancedJump.smallPlatform(p)))) {
+            if (here != advTried && calm(p) && (AdvancedJump.onOddBlock(p) || (PLAN_ALL && AdvancedJump.island(p)))) {
                 advTried = here;
-                if (AdvancedJump.start(p, s.goal())) return true;
+                if (AdvancedJump.start(p, s.goal())) return takenOver(p, fresh ? "walk start" : "standing");
             }
         }
-        if (!p.onGround() || p.isInWater() || p.isInLava() || p.getHealth() < 10 || AutowalkClient.careful()) return false;
-        if (AutoFight.active() || AutoFight.collecting() || AutoFight.hunting() || AutoShield.active()) return false;
-        if (!p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(10),
-                e -> e.isAlive() && e instanceof net.minecraft.world.entity.monster.Enemy).isEmpty()) return false; // no lining up with monsters about
+        if (!p.onGround() || !calm(p)) return false;
         var route = new java.util.ArrayList<double[]>();
         double[] last = null;
         for (int i = 1; i <= 40; i++) {
@@ -274,6 +277,37 @@ final class JumpAssist {
     }
 
     static int shortcuts;
+
+    /**
+     * Nothing that needs the controls or makes a jump a gamble: not in water or lava, health 10 or more, no server setbacks, no fight, hunt, shield
+     * or meal, no monster within 10 (no lining up with monsters about) and no shooter within 24 (a stray 11 blocks off shot a walker that stood
+     * re-planning a jump on a mountain path from 14 health to 4). Own jumps start, and chains of them go on, only then (unless stuck).
+     */
+    static boolean calm(LocalPlayer p) {
+        if (p.isInWater() || p.isInLava() || p.getHealth() < 10 || AutowalkClient.careful()) return false;
+        if (AutoFight.active() || AutoFight.collecting() || AutoFight.hunting() || AutoShield.active() || AutoEat.busy()) return false;
+        return p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(24), e -> e.isAlive()
+                && e instanceof net.minecraft.world.entity.monster.Enemy && (e.distanceToSqr(p) < 100 || e instanceof net.minecraft.world.entity.monster.RangedAttackMob)).isEmpty();
+    }
+
+    /** A monster (melee or not) within r blocks. */
+    static boolean monsterNear(LocalPlayer p, double r) {
+        return !p.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, p.getBoundingBox().inflate(r), e -> e.isAlive()
+                && e instanceof net.minecraft.world.entity.monster.Enemy && e.distanceToSqr(p) < r * r).isEmpty();
+    }
+
+    /** A jump is being played (run-up, flight, landing): the shield, fight-back and meals wait (using an item slows the body mid-jump). */
+    static boolean committed() {
+        return AdvancedJump.running() || (jump != null && phase != Phase.BACK && phase != Phase.NEXT);
+    }
+    /** Times the simulation planner took over from the path-finder this run (counted by the world test). */
+    static int takeovers;
+
+    private static boolean takenOver(LocalPlayer p, String when) {
+        takeovers++;
+        AutowalkClient.debugLine(String.format(java.util.Locale.ROOT, "parkour: planner takes over (%s) at %.1f,%.1f,%.1f: %s", when, p.getX(), p.getY(), p.getZ(), AdvancedJump.why(p)));
+        return true;
+    }
 
     /** Lava (or fire) under the flight line: a slip there is not worth any time saved. */
     private static boolean lavaBelow(LocalPlayer p, ParkourJump.Jump j) {
@@ -346,6 +380,11 @@ final class JumpAssist {
 
     /** Client tick while active; false once done (landed, or missed). */
     static boolean tick(Minecraft mc, LocalPlayer p) {
+        if (!committed() && (AutoShield.active() || AutoFight.active())) { // they need the hands and the view: the jump can wait
+            AutowalkClient.debugLine("parkour: the shield or a fight needs the controls, handing back");
+            cancel();
+            return false;
+        }
         if (AdvancedJump.active()) return AdvancedJump.tick(mc, p);
         if (jump == null) return false;
         if (phase == Phase.NEXT) return next(p);

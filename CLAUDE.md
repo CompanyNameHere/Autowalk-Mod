@@ -529,6 +529,39 @@ course 2 216-219 -> 215-216, course 3 254-264 -> 194-203 (-23%, now planner-driv
   block) and stairs-in-the-walk-map findings above came from it. Kept as they are: the landing brake also fires on ordinary step-downs in parkour
   mode (older behaviour), and a neo run whose plain flight hits the wall is pruned (not pruning made the 1x1 neo 4x slower, course 7 stalled).
 
+### The planner in normal travel (2026-10-29): only on islands or odd blocks, only while calm
+PLAN_ALL first let the simulation planner take over at a walk's start or on any platform under 40 blocks. In generated worlds that was wrong:
+in villages 10 of 11 takeovers were on `dirt_path` (15/16 high, "odd") with a 1.5 s "worked out nothing" stand each (village 300 blocks east/south:
+parkour off 1579/2027 ticks, PLAN_ALL off 1849/2160, PLAN_ALL on 2294/2529); on a 5000-block night a hill terrace (platform 37) set off a 25 s greedy
+jump chain toward the goal that ignored Baritone's route and left the walker where Baritone fell into the x ~2660 canyon (FAILED "no path"),
+and farmland near open ground started a 22 s hop chain among skeletons (a jump missed as the shield went up; a meal mid-jump drifted a landing 1 block).
+What it does now (`AdvancedJump`, `JumpAssist`):
+- **Ground-like blocks are not odd** (`groundLike`: one box over the whole footprint, top 13/16..1: dirt path, farmland, soul sand, mud); they count as
+  whole for the whole-block planners too.
+- **Takes over (stuck or not) only on an island or among odd blocks** (`island`: walking reach (up 1, down 3, 1.8 headroom) ends within 8 blocks and under
+  40 surfaces; `smallPlatform` is gone). Proactive takeovers and every next jump also need `JumpAssist.calm`: dry, health >= 10, not careful, no fight/shield/meal,
+  no monster within 10, no shooter within 24. Off the course (a landing that is no island/odd spot) or not calm -> "off the course, walking on", back to Baritone.
+- **Mid-jump the hands are ours** (`JumpAssist.committed()`): the shield, fight-back and meals (also the emergency apple) wait until the jump has landed; outside a
+  jump they win and the planner hands back.
+- **Stuck takeovers wait for monsters to leave** (`monsterNear(6)`), and a jump is re-planned ("moved while working it out" / "not where the plan said") at
+  most twice: both no-shield nights below died on a snowy ridge (x 1810-1845, spruce slabs = odd) re-planning ~10 jumps in a row with zombies 1-2 blocks
+  away pushing it off every plan. NOT A/B proven: in 6 repro runs from x 1700 (3 old, 3 new) the trigger never came up (all ARRIVED, 9-21 damage either way).
+- `BaritoneSession.stuck()` needs 10 ticks of session first (a CALC_FAILED at tick 3 handed control to the planner on open ground).
+- World test `-Pautowalk.structure=village` starts at the nearest such structure (any structure id); `-Pautowalk.parkour.planall` is passed through.
+Results (seed 147322246, 20 TPS, ticks, all 0 damage unless said; machine heavily loaded, +-10% is noise):
+
+| route | parkour off | old PLAN_ALL off | old PLAN_ALL on | now |
+|---|---|---|---|---|
+| east / south 600 | 3034 / 3850 (earlier) | 3060 / 4117 | 3163 / 4101 | 3029 / 3974 |
+| jagged peaks 400 | "no path" (earlier) | 1863 | 2301, 2101 | 1934, 1854, 1857 |
+| village 300 east / south | 1579 / 2027 | 1849 / 2160 | 2294 / 2529 (11 takeovers) | 1467-1712 / 2321-2361 |
+| courses c2/c4s1/c4s4/c5/c6 | | | 300+226/1184/1143/302/177 | 229+217/1242/1134/299/173 (0 falls, no "off the course" on any course) |
+| night 5000, shield | 6/6 ARRIVED (no pk) | | FAILED "no path" (canyon, x 2663) | 2/2 ARRIVED (60, 80 dmg) |
+| night 5000, no shield | | | DIED x 3467 (skeletons) | 2/2 DIED x 1808/1845 (ridge, above) |
+
+Earlier parkour nights (night19-21): shield 3/3, no shield 2/3. Without parkour no shield had 3/3. So parkour mode is still NOT for night walks
+without a shield; it stays off by default. Unrelated, seen once: the no-shield baseline fell out of its only boat (x ~932-968) and swam ~20 minutes.
+
 ### Long course (course 4) and what it taught (`-Pautowalk.parkour.course=4`)
 - `clienttest/ParkourCourse.generated`: seeded (`-Pautowalk.parkour.seed=`, `.length=` default 60) course of obstacles a player can make by the run-up they get: level gaps 1-4,
   up 1 across 1-3, down 1-2 across 1-4, diagonal gaps (landing 1-2 to the side), pillars, 1-wide beams, landings 1x1..3x3, turns; no walk-round. Pads never touch earlier ones.

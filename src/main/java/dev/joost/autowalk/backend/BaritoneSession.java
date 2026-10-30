@@ -713,7 +713,9 @@ final class BaritoneSession implements WalkSession {
 
     @Override
     public boolean stuck() {
-        return state == State.RUNNING && (calcFailed || idleTicks >= 6);
+        // (not in the first half second: the walk was "stuck" on its first tick in a village, before Baritone's first search could finish, and
+        // parkour mode spent 8 s jumping about a wall)
+        return state == State.RUNNING && ticks >= 10 && (calcFailed || idleTicks >= 6);
     }
 
     @Override

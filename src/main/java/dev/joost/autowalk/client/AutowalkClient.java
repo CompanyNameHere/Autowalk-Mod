@@ -354,8 +354,9 @@ public final class AutowalkClient {
         if (walking && !AutoBoat.active() && !AutoBed.active() && !JumpAssist.active()) {
             long t1 = dev.joost.autowalk.core.PerfMeter.start();
             AutoArmor.tick(mc, p);
-            if (s.state() == WalkSession.State.RUNNING) AutoShield.tick(mc, p);
-            if (s.state() == WalkSession.State.RUNNING && !AutoShield.active()) AutoFight.tick(mc, p); // a raised shield comes first
+            // (not while a parkour jump is being played: a raised shield or a swing slows the body and the jump comes down short)
+            if (s.state() == WalkSession.State.RUNNING && !JumpAssist.committed()) AutoShield.tick(mc, p);
+            if (s.state() == WalkSession.State.RUNNING && !AutoShield.active() && !JumpAssist.committed()) AutoFight.tick(mc, p); // a raised shield comes first
             dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.FIGHT, t1);
         } else if (AutoFight.active() || AutoShield.active()) {
             AutoFight.reset();
