@@ -617,6 +617,31 @@ final class BaritoneSession implements WalkSession {
             return;
         }
         if (!in.jumping) jumpHold = 0;
+        // Steering with the mouse, as a person walks: plain W, the view (turned toward the route by a hand, HumanAim) does the steering.
+        // Re-expressing Baritone's tick-by-tick direction as keys relative to a view looking 8 steps on tapped A and D ~100 times a minute
+        // (strafe down 38-40% of walking ticks): the body wobbled left and right. Only where Baritone means to go about that way too, and
+        // the view is within 30 degrees of it; else its own keys (a sharp turn, centring, backing up).
+        boolean ms = dev.joost.autowalk.client.AutowalkClient.mouseSteering(p);
+        float steer = ms ? steerYaw(p) : Float.NaN;
+        dev.joost.autowalk.client.AutowalkClient.jitter.steer(!ms ? 0 : Float.isNaN(steer) ? 1 : fwd <= 0 ? 2 : Math.abs(net.minecraft.util.Mth.wrapDegrees(heading - steer)) >= 50 ? 3
+                : Math.abs(net.minecraft.util.Mth.wrapDegrees(steer - view)) > STEER_CONE ? 4 : 5);
+        if (STEER_LOG && ms) System.out.printf(java.util.Locale.ROOT, "[autowalk-steer] t=%d view=%.1f steer=%.1f baritone=%.1f ground=%s water=%s pos=%.2f,%.2f,%.2f%n",
+                p.tickCount, net.minecraft.util.Mth.wrapDegrees(view), steer, net.minecraft.util.Mth.wrapDegrees(heading), p.onGround(), p.isInWater(), p.getX(), p.getY(), p.getZ());
+        if (!Float.isNaN(steer) && fwd > 0 && Math.abs(net.minecraft.util.Mth.wrapDegrees(heading - steer)) < 50) {
+            // within the cone: W alone. Further off (rounding a bend while the hand is still turning the view): ONE steady key combination
+            // toward the route, held until the view is round, as a person presses W+A through a corner (Baritone's own keys there were
+            // tapped A/D, the view 30+ degrees off on ~20% of ticks on a winding route)
+            float rel = net.minecraft.util.Mth.wrapDegrees(steer - view);
+            int[] k = Math.abs(rel) <= STEER_CONE ? new int[] {1, 0}
+                    : dev.joost.autowalk.core.KeyInput.nearest(Math.cos(Math.toRadians(rel)), -Math.sin(Math.toRadians(rel)));
+            in.forwardImpulse = k[0];
+            in.leftImpulse = k[1];
+            in.up = k[0] > 0;
+            in.down = k[0] < 0;
+            in.left = k[1] > 0;
+            in.right = k[1] < 0;
+            return;
+        }
         var c = new dev.joost.autowalk.core.Controls(heading, true, in.jumping, false);
         in.forwardImpulse = c.forwardInput(view);
         in.leftImpulse = c.leftInput(view);
@@ -731,6 +756,100 @@ final class BaritoneSession implements WalkSession {
         float[] r = baritoneRotation();
         return r == null ? Float.NaN : r[0];
     }
+
+    private float steerCached = Float.NaN, steerSmooth = Float.NaN;
+    private int steerSmoothTick = -100;
+    private int steerTick = -1;
+
+    /**
+     * Where a person would aim to walk the route: the furthest point along it (block centres joined by straight lines), up to
+     * {@link #STEER_AHEAD} blocks on, that a straight walk from here reaches (floor, headroom, nothing harmful, for the whole body width:
+     * {@link #walkable}). So it walks the straight line through Baritone's grid zigzags, and a bend is taken as one smooth curve; following the
+     * route 2.5 blocks ahead instead traced every zigzag (the view reversed ~60 times a minute). A step up or down ends the route there (the
+     * step needs lining up). NaN if there is no path or nothing straight is reachable.
+     */
+    @Override
+    public float steerYaw(LocalPlayer p) {
+        if (steerTick == p.tickCount) return steerCached;
+        steerTick = p.tickCount;
+        steerCached = Float.NaN;
+        var cur = baritone.getPathingBehavior().getCurrent();
+        if (cur == null || cur.getPath() == null) return steerCached;
+        var pos = cur.getPath().positions();
+        int i0 = Math.max(0, cur.getPosition());
+        if (i0 + 1 >= pos.size()) return steerCached;
+        int level = pos.get(i0).getY();
+        var xs = new java.util.ArrayList<double[]>();
+        for (int k = i0; k < pos.size() && k <= i0 + 12; k++) {
+            var b = pos.get(k);
+            xs.add(new double[] {b.getX() + 0.5, b.getZ() + 0.5});
+            if (b.getY() != level) break;
+        }
+        boolean stepEnds = pos.get(i0 + xs.size() - 1).getY() != level;
+        double px = p.getX(), pz = p.getZ();
+        var view = new dev.joost.autowalk.mc.McWorldView(p.level());
+        for (double ahead = STEER_AHEAD; ahead >= 1.0; ahead -= 0.5) {
+            double[] q = along(xs, px, pz, ahead);
+            double dx = q[0] - px, dz = q[1] - pz;
+            if (Math.hypot(dx, dz) < 0.5) return steerCached;
+            // (to a step: the line up to the step's foot only, the step block itself is not at this level)
+            double reach = stepEnds && q == xs.get(xs.size() - 1) ? Math.max(0, Math.hypot(dx, dz) - 0.8) : Math.hypot(dx, dz);
+            if (!walkable(view, px, pz, dx, dz, reach, level)) continue;
+            float raw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            // eased like a person's intention (the point jumps when a longer straight line opens or closes; the view chased each jump and
+            // reversed ~60 times a minute): a quarter of the way there each tick, at once after a gap or a big change
+            float d = net.minecraft.util.Mth.wrapDegrees(raw - steerSmooth);
+            steerSmooth = Float.isNaN(steerSmooth) || p.tickCount - steerSmoothTick > 3 || Math.abs(d) > 45 ? raw : steerSmooth + d * 0.25f;
+            steerSmoothTick = p.tickCount;
+            return steerCached = steerSmooth;
+        }
+        return steerCached;
+    }
+
+    /** A straight walk from (x, z) along (dx, dz) for {@code reach} blocks at feet level {@code y}: floor (or water), 2 high, nothing harmful, 0.3 either side. */
+    private static boolean walkable(dev.joost.autowalk.mc.McWorldView v, double x, double z, double dx, double dz, double reach, int y) {
+        double len = Math.hypot(dx, dz);
+        if (len < 1e-6) return true;
+        double ux = dx / len, uz = dz / len;
+        for (double d = 0.3; d <= reach + 1e-6; d += 0.3) {
+            for (double side = -0.3; side <= 0.3 + 1e-6; side += 0.3) {
+                int bx = net.minecraft.util.Mth.floor(x + ux * d - uz * side), bz = net.minecraft.util.Mth.floor(z + uz * d + ux * side);
+                var feet = v.at(bx, y, bz);
+                var head = v.at(bx, y + 1, bz);
+                var below = v.at(bx, y - 1, bz);
+                boolean open = (feet == dev.joost.autowalk.core.Cell.AIR || feet == dev.joost.autowalk.core.Cell.WATER)
+                        && (head == dev.joost.autowalk.core.Cell.AIR || head == dev.joost.autowalk.core.Cell.WATER);
+                boolean floor = below == dev.joost.autowalk.core.Cell.SOLID || below == dev.joost.autowalk.core.Cell.SLIPPERY
+                        || (feet == dev.joost.autowalk.core.Cell.WATER && below == dev.joost.autowalk.core.Cell.WATER);
+                if (!open || !floor) return false;
+            }
+        }
+        return true;
+    }
+
+    /** The point {@code ahead} blocks along the polyline from the walker's projection onto its first leg (its end if shorter). */
+    private static double[] along(java.util.List<double[]> xs, double px, double pz, double ahead) {
+        double[] a = xs.get(0), b = xs.get(1);
+        double vx = b[0] - a[0], vz = b[1] - a[1], len = Math.hypot(vx, vz);
+        double t = len == 0 ? 0 : Math.max(0, Math.min(1, ((px - a[0]) * vx + (pz - a[1]) * vz) / (len * len)));
+        double left = ahead + t * len; // measured from the first leg's start
+        for (int i = 0; i + 1 < xs.size(); i++) {
+            a = xs.get(i);
+            b = xs.get(i + 1);
+            double l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (left <= l) return new double[] {a[0] + (b[0] - a[0]) * left / Math.max(l, 1e-9), a[1] + (b[1] - a[1]) * left / Math.max(l, 1e-9)};
+            left -= l;
+        }
+        return xs.get(xs.size() - 1);
+    }
+
+    /** How far along the route the steering point may be (blocks). */
+    private static final double STEER_AHEAD = 6;
+
+    private static final boolean STEER_LOG = "1".equals(System.getenv("AUTOWALK_STEERLOG"));
+
+    /** Plain W while the view is within this many degrees of the steering direction. */
+    private static final float STEER_CONE = 30;
 
     /** No ground under the feet 0.6 blocks toward {@code yaw} (an edge that way). */
     private static boolean dropAhead(LocalPlayer p, float yaw) {

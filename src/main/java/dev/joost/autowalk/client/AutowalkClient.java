@@ -207,6 +207,18 @@ public final class AutowalkClient {
         return AutowalkConfig.follow && !"0".equals(System.getenv("AUTOWALK_HUMANLOOK"));
     }
 
+    /** -Dautowalk.mousesteer=false / AUTOWALK_MOUSESTEER=0: Baritone's direction as keys relative to the view instead (A/B). */
+    private static final boolean MOUSE_STEER = !"false".equals(System.getProperty("autowalk.mousesteer")) && !"0".equals(System.getenv("AUTOWALK_MOUSESTEER"));
+
+    /**
+     * Walk by holding W and steering with the view (a hand on the mouse), not by tapping strafe keys: with the human look on, not in parkour
+     * mode, not in a tight thorny spot (there the view aims exactly where the next step goes), not while something else turns the view.
+     */
+    public static boolean mouseSteering(LocalPlayer p) {
+        return MOUSE_STEER && humanLook() && !AutowalkConfig.parkour && !(lookOverride != null && p.tickCount - lookOverrideTick <= 1)
+                && !AutoFight.active() && !AutoShield.active() && !AutoBoat.active() && !tight(p);
+    }
+
     /** Where the view should turn instead of along the route this tick (the shield toward a shooter, a fight toward its target), or null. */
     private static float[] lookOverride;
     private static long lookOverrideTick = -1;
@@ -577,10 +589,14 @@ public final class AutowalkClient {
             else nearYaw = p.getYRot(); // centring on the block: hold the mouse still
             precise = nearYaw;
         }
-        float wanted = override ? lookOverride[0] : !Float.isNaN(precise) ? precise : s.heading(p);
+        // walking by the mouse: the view turns toward the steering point (it IS the steering), not 8 steps on
+        float steerYaw = !override && Float.isNaN(precise) && mouseSteering(p) ? s.steerYaw(p) : Float.NaN;
+        float wanted = override ? lookOverride[0] : !Float.isNaN(precise) ? precise : !Float.isNaN(steerYaw) ? steerYaw : s.heading(p);
         // A flick, not a calm look, for: something to face, a tight step, a big new direction (over 60 degrees), or the first second of a
         // walk (a person setting off flicks the mouse toward where they go; a calm 1.3 s turn there cost the start of every walk ~8 ticks).
-        boolean flick = override || !Float.isNaN(precise) || (!Float.isNaN(wanted) && Math.abs(net.minecraft.util.Mth.wrapDegrees(wanted - p.getYRot())) > 60)
+        // (steering by the mouse: over 25 degrees already, as a person flicks round a corner; a calm turn there meant strafing meanwhile:
+        // 300 blocks east 1904 ticks with it, 2295 without)
+        boolean flick = override || !Float.isNaN(precise) || (!Float.isNaN(wanted) && Math.abs(net.minecraft.util.Mth.wrapDegrees(wanted - p.getYRot())) > (Float.isNaN(steerYaw) ? 60 : 25))
                 || p.tickCount - walkStartTick < 20;
         yawAim.setQuick(flick);
         pitchAim.setQuick(override);
@@ -675,10 +691,18 @@ public final class AutowalkClient {
      * the player back ({@link dev.joost.autowalk.core.KeyInput}). Boats steer with the keys alone already.
      */
     private static final dev.joost.autowalk.core.KeyInput.Dither keyDither = new dev.joost.autowalk.core.KeyInput.Dither();
+    private static final dev.joost.autowalk.core.KeyInput.Steady keySteady = new dev.joost.autowalk.core.KeyInput.Steady();
+
+    /** How twitchy the walk looks (tests print it). */
+    public static final dev.joost.autowalk.core.JitterMeter jitter = new dev.joost.autowalk.core.JitterMeter();
 
     private static void asKeys(net.minecraft.client.player.Input in, LocalPlayer p) {
         if (p.isPassenger()) return;
-        int[] k = keyDither.keys(in.forwardImpulse, in.leftImpulse);
+        // tapping (exact on average) only where exactness matters: a tight thorny spot, parkour; elsewhere keys held as a person holds them
+        boolean exact = AutowalkConfig.parkour || !MOUSE_STEER || JumpAssist.active() || tight(p);
+        int[] k = exact ? keyDither.keys(in.forwardImpulse, in.leftImpulse) : keySteady.keys(in.forwardImpulse, in.leftImpulse);
+        if (exact) keySteady.reset();
+        jitter.tick(k[0], k[1], p.getYRot(), p.getX(), p.getZ());
         in.up = k[0] > 0;
         in.down = k[0] < 0;
         in.left = k[1] > 0;

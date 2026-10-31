@@ -2,6 +2,7 @@ package dev.joost.autowalk.core;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 
 /** Any wanted direction becomes one of the nine key combinations a keyboard can press. */
@@ -29,5 +30,21 @@ class KeyInputTest {
             sumL += k[1] / n;
         }
         org.junit.jupiter.api.Assertions.assertEquals(10, Math.toDegrees(Math.atan2(sumL, sumF)), 2.0);
+    }
+
+    @Test
+    void steadyKeysHoldThroughASawtooth() {
+        var k = new KeyInput.Steady();
+        int changes = 0;
+        int[] last = k.keys(1, 0);
+        for (int i = 0; i < 40; i++) { // a direction swinging +-30 degrees tick to tick: W stays down, no A/D taps
+            double a = Math.toRadians(i % 2 == 0 ? 30 : -30);
+            int[] now = k.keys(Math.cos(a), Math.sin(a));
+            if (now[0] != last[0] || now[1] != last[1]) changes++;
+            last = now;
+        }
+        assertEquals(0, changes);
+        double a = Math.toRadians(55); // clearly another direction: W+A
+        assertArrayEquals(new int[] {1, 1}, k.keys(Math.cos(a), Math.sin(a)));
     }
 }

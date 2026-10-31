@@ -42,6 +42,14 @@ public interface WalkSession {
         return Float.NaN;
     }
 
+    /**
+     * Where a person holding W would point the mouse to follow the route (a point a straight line reaches without leaving it), NaN if
+     * there is none: the view steers there and the walk is plain W, no strafe tapping.
+     */
+    default float steerYaw(LocalPlayer player) {
+        return Float.NaN;
+    }
+
     /** The path-finder has no way on from here (its last search failed, or it has gone idle short of the goal). */
     default boolean stuck() {
         return false;

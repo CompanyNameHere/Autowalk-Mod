@@ -706,6 +706,8 @@ public final class ClientWorldTest {
         System.out.printf(Locale.ROOT, "[autowalk-world] UNDERGROUND %.1f%% of %d ticks%n", 100.0 * undergroundTicks / Math.max(1, groundTicks), groundTicks);
         System.out.printf(Locale.ROOT, "[autowalk-aim] view moved on %d ticks; off the mouse grid %d (%.1f%%); peak %.1f deg/tick (%.0f deg/s); peak change %.1f deg/tick^2%n",
                 aimMoves, aimOffGrid, 100.0 * aimOffGrid / Math.max(1, aimMoves), aimPeak, aimPeak * 20, aimAccelPeak);
+        System.out.println("[autowalk-jitter] " + dev.joost.autowalk.client.AutowalkClient.jitter.summary());
+        dev.joost.autowalk.client.AutowalkClient.jitter.reset();
         System.out.println("[autowalk-perf] final t=" + walkTicks + " fps " + (fpsSamples == 0 ? 0 : fpsSum / fpsSamples) + " | " + dev.joost.autowalk.core.PerfMeter.summary());
         boolean moved = Math.hypot(p.getX() - walkStart.getX(), p.getZ() - walkStart.getZ()) >= 300;
         boolean pass = WILD_TIMED ? status.equals("TIMEOUT") && damage == 0 && moved && p.isAlive()

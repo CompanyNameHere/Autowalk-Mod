@@ -45,4 +45,28 @@ public final class KeyInput {
             return new int[] {(int) Math.round(Math.cos(sct)), (int) Math.round(Math.sin(sct))};
         }
     }
+
+    /**
+     * Keys as a person holds them: the combination stays down until the wanted direction is clearly another one (more than {@link #HOLD}
+     * degrees from it), instead of switching at every 22.5-degree boundary. Outside tight spots a path-finder's direction saw-tooths by tens of
+     * degrees tick to tick; pressed as-is that tapped A and D ~100 times a minute and the body wobbled left and right.
+     */
+    public static final class Steady {
+        static final double HOLD = 40;
+        private int[] held = {0, 0};
+
+        public int[] keys(double forward, double left) {
+            if (Math.hypot(forward, left) < 0.3) return held = new int[] {0, 0};
+            if (held[0] != 0 || held[1] != 0) {
+                double d = Math.toDegrees(Math.atan2(left, forward) - Math.atan2(held[1], held[0]));
+                d = ((d + 540) % 360) - 180;
+                if (Math.abs(d) <= HOLD) return held.clone();
+            }
+            return (held = nearest(forward, left)).clone();
+        }
+
+        public void reset() {
+            held = new int[] {0, 0};
+        }
+    }
 }

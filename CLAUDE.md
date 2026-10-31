@@ -562,6 +562,19 @@ Results (seed 147322246, 20 TPS, ticks, all 0 damage unless said; machine heavil
 Earlier parkour nights (night19-21): shield 3/3, no shield 2/3. Without parkour no shield had 3/3. So parkour mode is still NOT for night walks
 without a shield; it stays off by default. Unrelated, seen once: the no-shield baseline fell out of its only boat (x ~932-968) and swam ~20 minutes.
 
+### Walking by the mouse, not by tapping A/D (2026-10-30, `mouseSteering`, `-Dautowalk.mousesteer=false` / `AUTOWALK_MOUSESTEER=0` = old)
+The user saw the walker "jitter left and right". Cause: with the human look, Baritone's tick-by-tick direction (it saw-tooths by tens of degrees)
+was re-expressed as keys relative to a view looking 8 steps on and dithered: strafe down 38% of walking ticks, A<->D ~110 swaps a minute.
+- **Steering** (`BaritoneSession.steerYaw`): the furthest point along Baritone's route (centres joined, up to 6 blocks, ends at a step) that a
+  straight walk reaches (`walkable`: floor or water, 2 high, 0.3 either side), eased a quarter a tick. The follow view aims there and `humanLook`
+  presses plain W while the view is within 30 deg (one steady key combination toward it beyond, while the hand turns; quick turns over 25 deg).
+  Off in parkour mode, tight thorny spots (exact view + dithered keys there), fights, shield, boats, or when Baritone wants something else (> 50 deg).
+- **Steady keys** elsewhere (`KeyInput.Steady`): a combination stays down until the wanted direction is 40+ deg from it (dither only where exactness matters).
+- `core/JitterMeter` -> `[autowalk-jitter]` in the world test: body wobble, path bends left<->right per minute, strafe %, A/D swaps, view reversals, why steering was (not) used.
+- Seed 147322246, 300 blocks east/south, 20 TPS (old -> new): path bends left<->right 337/326 -> 83/73 a minute, A/D swaps 115/104 -> 24/36,
+  strafe 38/37% -> 21/21%, ticks 1684/1719 -> 1904/1730 (east +13%: the view lags on its winding start). NOT solved: view turn reversals 26 -> ~50 a
+  minute (holding the last steer direction through gaps and calmer turns were tried: no better, slower). Client 27/27, run-to-run noise ~+-10%.
+
 ### Parkour that looks human (2026-10-30)
 - **The script's turn is a hand's flick** (`core/Flick`, `FlickTest`): a minimum-jerk primary movement (bell-shaped speed) that lands 6 % short to
   3 % past, then a small correction onto the exact yaw; 90 deg ~0.4 s (9 ticks), 5 deg ~0.2 s (`MovePlanner.turnTicks`; it was 30 deg a tick, so
