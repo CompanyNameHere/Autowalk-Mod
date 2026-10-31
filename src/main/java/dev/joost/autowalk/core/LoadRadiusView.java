@@ -25,4 +25,14 @@ public final class LoadRadiusView implements WorldView {
         if (Math.abs((x >> 4) - cx) > chunkRadius || Math.abs((z >> 4) - cz) > chunkRadius) return Cell.UNKNOWN;
         return inner.at(x, y, z);
     }
+
+    @Override
+    public double floorFactor(int x, int y, int z) {
+        return inner.floorFactor(x, y, z);
+    }
+
+    @Override
+    public boolean prefersRoads() {
+        return inner.prefersRoads();
+    }
 }

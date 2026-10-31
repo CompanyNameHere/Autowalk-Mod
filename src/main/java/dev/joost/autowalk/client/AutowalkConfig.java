@@ -115,13 +115,17 @@ public final class AutowalkConfig {
     /** Baritone's route line and goal pillar in the world during a walk (off: a clean view; always hidden while the movie camera films). */
     public static volatile boolean showRoute = Boolean.getBoolean("autowalk.route");
 
+    /** "Take paths": routes prefer roads and floors people built (village streets, planks, cobblestone...) where they lead roughly the
+     * right way ({@link dev.joost.autowalk.core.RoadBlocks}). OFF by default. {@code /autowalk paths on|off}, Travel tab "Take paths". */
+    public static volatile boolean takePaths = Boolean.getBoolean("autowalk.paths");
+
     /** During a walk, pressing a movement key (or shift) hands control back. */
     public static volatile boolean keyCancel = !"false".equals(System.getProperty("autowalk.keycancel"));
 
     // ---- saved between game sessions (config/autowalk.properties). Test runs never read or write it. ----
 
     private static final String[] KEYS = {"follow", "autoeat", "autoeat.at", "autoboat", "autobed", "avoid", "fightback", "autoarmor", "autoboat.min", "eta", "cinematic",
-            "cinematic.target", "lookahead", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "ignoredmobs", "shotlength", "shots", "backend", "debug"};
+            "cinematic.target", "lookahead", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "paths", "ignoredmobs", "shotlength", "shots", "backend", "debug"};
     private static boolean loaded;
 
     private static java.nio.file.Path file() {
@@ -173,6 +177,7 @@ public final class AutowalkConfig {
             case "shield" -> autoShield = Boolean.parseBoolean(v);
             case "hunt" -> hunt = Boolean.parseBoolean(v);
             case "parkour" -> parkour = Boolean.parseBoolean(v);
+            case "paths" -> takePaths = Boolean.parseBoolean(v);
             case "cinematic" -> cinematic = Boolean.parseBoolean(v);
             case "cinematic.target" -> cinematicTarget = CinematicTarget.valueOf(v.toUpperCase());
             case "lookahead" -> lookAheadNodes = Math.max(1, Math.min(40, Integer.parseInt(v)));
@@ -213,6 +218,7 @@ public final class AutowalkConfig {
             case "shield" -> String.valueOf(autoShield);
             case "hunt" -> String.valueOf(hunt);
             case "parkour" -> String.valueOf(parkour);
+            case "paths" -> String.valueOf(takePaths);
             case "cinematic" -> String.valueOf(cinematic);
             case "cinematic.target" -> cinematicTarget.name().toLowerCase();
             case "lookahead" -> String.valueOf(lookAheadNodes);

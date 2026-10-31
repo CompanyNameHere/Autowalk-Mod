@@ -359,6 +359,8 @@ public final class AutowalkScreen extends Screen {
                         v -> AutowalkConfig.fast = v),
                 toggle(AutowalkConfig.saveFood, "Save food", "Sprinting uses a lot of food, walking uses none. On a long trip with little food it walks, so there is food left to heal with, and only sprints to get away from monsters or once the food is enough for the rest of the way.",
                         v -> AutowalkConfig.saveFood = v),
+                toggle(AutowalkConfig.takePaths, "Take paths", "Keeps to roads and paths people built (village streets, planks, cobblestone, bricks) where they lead roughly the right way, like a traveller would. Never a long way round just to stay on a road. Off by default.",
+                        v -> AutowalkConfig.takePaths = v),
                 toggle(AutowalkConfig.parkour, "Parkour", "Jumps gaps whenever that is quicker than walking round, like a player in a hurry, but never a jump that would hurt. Turn it on for jumpy terrain or a parkour map; off by default.",
                         v -> AutowalkConfig.parkour = v),
                 toggle(AutowalkConfig.hunt, "Hunt for food", "When the food you carry runs low and no monster is near, it kills a cow, pig, sheep, chicken or rabbit close to the way and picks up the meat. Off by default: it never attacks animals unless you turn this on.",

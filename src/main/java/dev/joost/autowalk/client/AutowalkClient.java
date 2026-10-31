@@ -72,7 +72,7 @@ public final class AutowalkClient {
     public static void start(Pos goal, int radius) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
-        start(new MemoryView(new McWorldView(mc.level)), goal, radius);
+        start(new MemoryView(new McWorldView(mc.level).preferRoads(AutowalkConfig.takePaths)), goal, radius);
     }
 
     /** Test seam: walk with a custom (e.g. bounded) view of the world. Only our own planner uses the view. */
@@ -721,6 +721,10 @@ public final class AutowalkClient {
                         .executes(c -> setParkour(c.getSource(), !AutowalkConfig.parkour))
                         .then(Commands.literal("on").executes(c -> setParkour(c.getSource(), true)))
                         .then(Commands.literal("off").executes(c -> setParkour(c.getSource(), false))))
+                .then(Commands.literal("paths")
+                        .executes(c -> setPaths(c.getSource(), !AutowalkConfig.takePaths))
+                        .then(Commands.literal("on").executes(c -> setPaths(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setPaths(c.getSource(), false))))
                 .then(Commands.literal("hunt")
                         .executes(c -> setHunt(c.getSource(), !AutowalkConfig.hunt))
                         .then(Commands.literal("on").executes(c -> setHunt(c.getSource(), true)))
@@ -898,7 +902,7 @@ public final class AutowalkClient {
                 "autoeat " + onOff(AutowalkConfig.autoEat) + " at hunger " + AutowalkConfig.autoEatAt + "/20, autoboat " + onOff(AutowalkConfig.autoBoat)
                         + " for water over " + AutowalkConfig.autoBoatMin + " blocks",
                 "cinematic " + onOff(AutowalkConfig.cinematic) + ", target " + AutowalkConfig.cinematicTarget.name().toLowerCase(),
-                "fast " + onOff(AutowalkConfig.fast) + ", eta " + onOff(AutowalkConfig.eta) + ", debug " + onOff(AutowalkConfig.debug),
+                "fast " + onOff(AutowalkConfig.fast) + ", paths " + onOff(AutowalkConfig.takePaths) + ", eta " + onOff(AutowalkConfig.eta) + ", debug " + onOff(AutowalkConfig.debug),
                 "mousecancel " + AutowalkConfig.mouseCancelPx + " px, homes " + HomeBook.homes().size()};
         for (String l : lines) src.sendSuccess(() -> Msg.line(l), false);
         return 1;
@@ -991,6 +995,13 @@ public final class AutowalkClient {
         AutowalkConfig.keyCancel = on;
         AutowalkConfig.save();
         src.sendSuccess(() -> Msg.line("movement keys " + (on ? "stop the walk" : "no longer stop the walk (use /autowalk stop or the mouse)")), false);
+        return 1;
+    }
+
+    private static int setPaths(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.takePaths = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line(on ? "take paths on: keeps to roads and village paths where they lead the right way (next walk)" : "take paths off: the shortest way, roads or not"), false);
         return 1;
     }
 

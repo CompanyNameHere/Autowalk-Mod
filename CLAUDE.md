@@ -526,3 +526,30 @@ What did it (each measured; per-obstacle CSVs and `parkour:` debug lines in `bui
   29209-30060 ticks), no shield 2/3 (41.7/53.3 damage; night19 died at x=3439 to a zombie pack + skeleton, 1200 blocks after the last own jump). Without parkour
   (night16-18) 6/6, 15-39 damage, 28141-30418 ticks. Own jumps 0-14 per run, all landed, 0 missed; one 1-heart fall hit came from a Baritone drop just before an own jump.
   No death or hit traced to a jump, but no survival gain either (and a bit more damage), so it stays OFF by default.
+
+## Take paths (`AutowalkConfig.takePaths`, default OFF, Travel "Take paths", `/autowalk paths on|off`, `-Dautowalk.paths=true`, `PATHS=true ./verify.sh client`)
+Routes prefer floors people built, so the walker keeps to village streets and player roads where they lead roughly the right way.
+- **Which blocks** (`core/RoadBlocks`, by registry name, `RoadBlocksTest`; nobody can tell who placed a block): ROAD x0.75 = dirt path, gravel, cobblestone,
+  cobbled deepslate, every `*_planks/_slab/_stairs`, `*bricks`, `*_tiles`, `*_concrete`, `polished_/smooth_/cut_/chiseled_*` (not smooth basalt: geodes), quartz, purpur.
+  CRAFTED x0.9 = wool, carpet, glass, stripped logs, hay, packed mud, glazed terracotta, concrete powder, metal blocks, trapdoors, mossy cobblestone (taiga boulders).
+  NONE = everything natural, incl. plain/coloured terracotta (badlands), sandstone, farmland (trampling), infested blocks, ores. `-Dautowalk.paths.road=/crafted=` for A/B.
+- **Baritone** (`compat/BaritoneRoads`, `mixin/compat/BaritoneRoadsMixin` + `BaritoneApiRoadsMixin` for the api jar's ProGuard names): ONE `@Redirect` on the
+  `Moves.apply` call in `AStarPathFinder.calculate0`; the move's cost is multiplied by the factor of the block under its end (`res.x, res.y-1, res.z`). Only while an
+  Autowalk walk with the option runs (`BaritoneSession.applyPaths`, off in `stop()`). The api-jar twin is mapped by signature (bv/cf/ca/ga) but NOT run yet (dev runs stage the unoptimized jar).
+- **The estimate has to come down too** (`RoadBlocks.HEURISTIC_WEIGHT` 0.9, `-Dautowalk.paths.heuristic`): with the normal heuristic A* never even expands a road
+  off the straight line (its discount only shows once walked), shown by the own-planner unit test (0 road nodes at 1.0). Baritone: `ArrivalGoal` scales its distance part;
+  own planner: `Pathfinder.hWeight` when `WorldView.prefersRoads()`. With 0.9 a road whose way on and off costs under ~1/5 of the distance gets tried.
+- **Own planner** (`WorldView.floorFactor`, `McWorldView.preferRoads`, delegated by Bounded/LoadRadius/Memory views): level and step-up moves x factor.
+- **Bounded detours by design:** a road route may be at most ~1/0.75 as long as the straight way, minus getting on and off at full price; unit test: a road 3 blocks
+  aside is followed, one 15 aside is ignored.
+- **Measured** (world test, seed 147322246, `-Pautowalk.structure=village` -> village at 111,63,399, 300 blocks, 20 TPS; script `build/paths/run.sh <tag> <true|false> <route>`;
+  `[autowalk-paths]` line = share of ground ticks on ROAD floors overall and within 80 blocks of the start; `traces/world-*.roads.csv` = ASCII map of the first 80 blocks,
+  `=` road, `@` walked on road, captured at walk start because the client unloads it later):
+  | route | road share near start off -> on | ticks off -> on |
+  |---|---|---|
+  | north (streets run N-S beside the start) | 6.0/2.0/12.4% -> 19.3/17.2/12.4% | 1332/1523/1413 -> 1278/1381/1283 |
+  | east (streets run across the route) | 8.0/9.2/6.1/5.5% -> 13.6/9.1/7.1% | 1474/1527/1595/1686 -> 1512/1710/1646 (+3%, noise-sized) |
+  | south (mostly a lake crossing) | 35.7/32.8% -> 60.1/48.3/45.3% | 2015/1963 -> 2007/1982/2136 (+3%) |
+  North with paths off: straight over grass, never on the street; on: joins the street and follows it ~12-16 blocks to its end. Heuristic 0.8 (2 runs) was no clear
+  improvement (16.9%, 42.6% via another street), so 0.9 stays (wider search costs planning time). Client layer 27/27 with it off and with `PATHS=true`.
+- Harness: world-test settle check now accepts 3 blocks (a dirt-path start slid the player 1-3 blocks and failed "never settled"), `-Pautowalk.structure=` ported from parkour-wild.
