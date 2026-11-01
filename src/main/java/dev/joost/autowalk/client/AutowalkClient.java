@@ -208,8 +208,35 @@ public final class AutowalkClient {
 
     /** What the corner pill should say right now, or null for nothing. */
     private static final String JOIN_CMD = System.getProperty("autowalk.joincmd");
-    /** Once per game: a respawn makes a new player whose ticks count from 0 again (it re-ran a kit's "clear" after a death). */
-    private static boolean joinCmdDone;
+    /** Run once per game (a respawn makes a new player whose ticks count from 0 again: it re-ran a kit's "clear" after a death). */
+    private static final java.util.ArrayDeque<String> joinQueue = JOIN_CMD == null ? null : new java.util.ArrayDeque<>(java.util.List.of(JOIN_CMD.split(";")));
+    private static int joinWait, joinWalkTicks, joinDead;
+
+    private static void joinCommands(LocalPlayer p) {
+        if (joinWait > 0) {
+            joinWait--;
+            return;
+        }
+        while (!joinQueue.isEmpty()) {
+            String c = joinQueue.peek().trim();
+            if (c.equals("waitwalk")) {
+                WalkSession s = session;
+                boolean on = s != null && (s.state() == WalkSession.State.RUNNING || JumpAssist.active() || AutoBoat.active());
+                if (on && joinWalkTicks++ < 1200) return;
+                if (on) stop(); // 60 s: give up on this one
+                System.out.println(String.format(java.util.Locale.ROOT, "[autowalk-join] walk ended %s after %d ticks at %.2f,%.2f,%.2f",
+                        on ? "TIMEOUT" : s == null ? "none" : s.state(), joinWalkTicks, p.getX(), p.getY(), p.getZ()));
+                joinWalkTicks = 0;
+            }
+            joinQueue.poll();
+            if (c.startsWith("wait ")) {
+                joinWait = Integer.parseInt(c.substring(5).trim());
+                return;
+            }
+            if (c.equals("quit")) Minecraft.getInstance().stop();
+            else if (!c.isEmpty() && !c.equals("waitwalk")) p.connection.sendCommand(c);
+        }
+    }
 
     // ---- the server correcting the walk (anticheat setbacks) ----
     private static final dev.joost.autowalk.core.SetbackMeter setbacks = new dev.joost.autowalk.core.SetbackMeter();
@@ -373,10 +400,10 @@ public final class AutowalkClient {
         WalkSession s = session;
         if (p == null || mc.level == null) return;
         // -Dautowalk.joincmd="autowalk goto ~300 ~;...": typed 5 s after joining (testing on a server without a hand on the keyboard)
-        if (p.tickCount == 100 && JOIN_CMD != null && !joinCmdDone) {
-            joinCmdDone = true;
-            for (String c : JOIN_CMD.split(";")) if (!c.isBlank()) p.connection.sendCommand(c.trim());
-        }
+        // "wait N" pauses N ticks, "waitwalk" until the walk is over (prints how it ended; 60 s at most), "quit" closes the game:
+        // one launch can run repeated attempts.
+        if (JOIN_CMD != null && !joinQueue.isEmpty() && p.isDeadOrDying() && ++joinDead % 40 == 0) p.respawn(); // (a test player saved dead sits on the death screen)
+        if (p.tickCount >= 100 && JOIN_CMD != null && !joinQueue.isEmpty()) joinCommands(p);
         if (p.tickCount == 60 && !AutowalkConfig.welcomed) welcome(p);
         boolean overlays = AutowalkConfig.showRoute && !CinematicCamera.active();
         if (overlays != overlaysShown && BaritoneLoader.available()) { // Baritone's route line and goal pillar: off unless asked for
@@ -749,8 +776,11 @@ public final class AutowalkClient {
     /** How twitchy the walk looks (tests print it). */
     public static final dev.joost.autowalk.core.JitterMeter jitter = new dev.joost.autowalk.core.JitterMeter();
 
+    /** AUTOWALK_ANALOG=1: skip this (analog input reaches the server): the anticheat's positive control, tests only. */
+    private static final boolean ANALOG_CONTROL = "1".equals(System.getenv("AUTOWALK_ANALOG"));
+
     private static void asKeys(net.minecraft.client.player.Input in, LocalPlayer p) {
-        if (p.isPassenger()) return;
+        if (p.isPassenger() || ANALOG_CONTROL) return;
         // tapping (exact on average) only where exactness matters: a tight thorny spot, parkour; elsewhere keys held as a person holds them
         boolean exact = AutowalkConfig.parkour || !MOUSE_STEER || JumpAssist.active() || tight(p);
         int[] k = exact ? keyDither.keys(in.forwardImpulse, in.leftImpulse) : keySteady.keys(in.forwardImpulse, in.leftImpulse);

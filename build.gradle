@@ -71,7 +71,7 @@ neoForge {
                 systemProperty 'autowalk.playworld', 'true'
                 systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path // (unset on a server: settings save normally)
             }
-            ['seed', 'backend', 'debug', 'cinematic', 'fast', 'joincmd', 'view.rigid', 'dev'].each { k ->
+            ['seed', 'backend', 'debug', 'cinematic', 'fast', 'joincmd', 'view.rigid', 'dev', 'parkour.planall', 'parkour.shortcuts'].each { k ->
                 if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
             }
         }
