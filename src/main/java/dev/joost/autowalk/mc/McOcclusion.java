@@ -34,6 +34,20 @@ public final class McOcclusion implements Occlusion {
     }
 
     @Override
+    public boolean blockedSolid(V3 a, V3 b) {
+        Vec3 from = vec(a), to = vec(b);
+        if (from.distanceToSqr(to) < 1e-6) return false;
+        // vanilla's own block-by-block ray walk, skipping leaves
+        Boolean hit = net.minecraft.world.level.BlockGetter.traverseBlocks(from, to, level, (lvl, pos) -> {
+            BlockState st = lvl.getBlockState(pos);
+            if (st.isAir() || st.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) return null;
+            var shape = st.getVisualShape(lvl, pos, net.minecraft.world.phys.shapes.CollisionContext.empty());
+            return shape.isEmpty() || lvl.clipWithInteractionOverride(from, to, pos, shape, st) == null ? null : Boolean.TRUE;
+        }, lvl -> Boolean.FALSE);
+        return hit;
+    }
+
+    @Override
     public boolean solidAt(V3 p) {
         BlockPos bp = BlockPos.containing(p.x(), p.y(), p.z());
         BlockState s = level.getBlockState(bp);

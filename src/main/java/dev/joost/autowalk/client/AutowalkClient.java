@@ -230,7 +230,9 @@ public final class AutowalkClient {
 
     /** Human look: the rotation the server sees follows the human-aimed view (needs the follow view). {@code AUTOWALK_HUMANLOOK=0}: off (A/B). */
     static boolean humanLook() {
-        return AutowalkConfig.follow && !"0".equals(System.getenv("AUTOWALK_HUMANLOOK"));
+        WalkSession s = session;
+        // (not while digging out: breaking a block needs Baritone's own aim on it; with the human view sent instead it never broke one)
+        return AutowalkConfig.follow && !"0".equals(System.getenv("AUTOWALK_HUMANLOOK")) && !(s != null && s.digging());
     }
 
     /** -Dautowalk.mousesteer=false / AUTOWALK_MOUSESTEER=0: Baritone's direction as keys relative to the view instead (A/B). */
@@ -922,6 +924,14 @@ public final class AutowalkClient {
                             c.getSource().sendSuccess(() -> Msg.line("auto-boat rows across water longer than " + AutowalkConfig.autoBoatMin + " blocks"), false);
                             return 1;
                         }))))
+                .then(Commands.literal("dev")
+                        .executes(c -> setDev(c.getSource(), !AutowalkConfig.devMode))
+                        .then(Commands.literal("on").executes(c -> setDev(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> setDev(c.getSource(), false)))
+                        .then(Commands.literal("overlay")
+                                .executes(c -> setDevOverlay(c.getSource(), !AutowalkConfig.devOverlay))
+                                .then(Commands.literal("on").executes(c -> setDevOverlay(c.getSource(), true)))
+                                .then(Commands.literal("off").executes(c -> setDevOverlay(c.getSource(), false)))))
                 .then(HomeCommands.build())
                 .then(Commands.literal("gui").executes(c -> {
                     AutowalkScreen.requestOpen();
@@ -997,6 +1007,20 @@ public final class AutowalkClient {
         AutowalkConfig.save();
         src.sendSuccess(() -> Msg.line("auto-boat " + (on ? "ON: rows across water longer than " + AutowalkConfig.autoBoatMin
                 + " blocks when you carry a boat, and takes the boat along" : "OFF: swims across")), false);
+        return 1;
+    }
+
+    private static int setDev(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.devMode = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("developer mode " + (on ? "ON: tweaking tools under Advanced" + (AutowalkConfig.devOverlay ? ", shot readout top-left" : "") : "OFF")), false);
+        return 1;
+    }
+
+    private static int setDevOverlay(net.minecraft.commands.CommandSourceStack src, boolean on) {
+        AutowalkConfig.devOverlay = on;
+        AutowalkConfig.save();
+        src.sendSuccess(() -> Msg.line("shot readout " + (on ? "ON" : "OFF") + (AutowalkConfig.devMode ? "" : " (shows once developer mode is on: /autowalk dev on)")), false);
         return 1;
     }
 

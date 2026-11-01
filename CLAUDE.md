@@ -667,3 +667,20 @@ was re-expressed as keys relative to a view looking 8 steps on and dithered: str
 - **Standing still while Baritone "has a path"** (`BaritoneSession`, 30 s within 2 blocks while pathing) = trapped -> swim to a bank / detour. Seen in a swamp after
   a boat trip: 25 re-plans in 2 minutes without moving; the older trap rule needs 48 blocks of progress in the CURRENT session, and every boat trip starts a new one.
 - `-Pautowalk.joincmd` runs once per game (a respawn re-ran a kit's `clear`); the play launch respawns only a world that opens with the player already dead.
+- **Digging out of a pit** (default, no `digout` flag needed): "no path" after the 4 retries, a pickaxe in the pack, and `core/Pit.enclosed` (flood fill of what
+  can be walked, step up 1 / drops <= 3 / 2 high, never gets 16 blocks away; the real crack ran 15+ blocks along its floor, so 6 missed it) -> Baritone's dig/build mode for up to 3000 ticks. Found on a 5000-block night walk: a detour
+  went down a 1-2 wide crack in 2-3 block drops and failed "no path" 7 deep (read from the save with a region-file reader). While digging, human look is OFF
+  (`WalkSession.digging`): with the human view sent instead of Baritone's aim it never broke a block. The 30 s standing-still rule skips dig mode.
+  Scenario `pit_dig` (1x7 slot in 7-high stone walls, stone pickaxe + cobblestone): dug out and arrived in 345 ticks. Unit test `PitTest`.
+- **Developer mode** (`AutowalkConfig.devMode`, Advanced > "Developer mode", `/autowalk dev [on|off]`, `/autowalk dev overlay on|off`, `-Pautowalk.dev=true` for
+  play/world runs): Advanced then shows Shot readout, Debug chat, Pathfinder, Shot mix..., Animals to film..., Cut now, Cut to <shot>, Reset shot counts.
+  The readout (`client/DevHud`, top-left, also in the first-person shot) shows the shot, its % of cuts in this biome (weight x biome factor), seconds on / planned,
+  cut #, how it was chosen (`ShotDirector.pickNote`: best of N spots + score, first that fit, forced, fallback, relaxed) and tries, camera distance, lens,
+  walker in sight %, sway, why the last shot ended, cuts/min, hidden/out-of-frame %, most-used shots. World-test screenshots (`cin_*.png`) include it with `-Pautowalk.dev=true`.
+- **Shot choice pass (2026-11-01, user's rules):** planted / fixed-location pan shots are the film, following shots are B-roll at most 25% of screen time
+  (`ShotDirector.FOLLOW_SHARE`, following picked only while under budget and on a coin flip; following shots at most 12 s, `FOLLOW_MAX_S`); a third planted pass
+  (attempts 160-230) before any B-roll. Leaves never block a sight line (`Occlusion.blockedSolid`, vanilla's `BlockGetter.traverseBlocks` skipping `LeavesBlock`),
+  in the choice, the cut rules and `CinematicStats`. The walker may be hidden 1.5 s in any shot (`HIDDEN_OK_S`); "about to be hidden" needs the route ~1.5 s
+  AND ~3 s ahead hidden. FIXED_FAR: forest factor 0.3 -> 2.5, placed inside its distance band (`farBand`: 45-90% of the render distance, max 60-150 blocks) 60-90
+  deg off the way ahead, reasons "too near"/"too far". CHASE_LOW weight 0 (user finds it ugly) and out of the fallback list.
+  Forest film, seed 147322246, 300 blocks: planted share of screen time ~40% -> 70%, far shot 0 -> 1 placement, shots held up to 30 s.

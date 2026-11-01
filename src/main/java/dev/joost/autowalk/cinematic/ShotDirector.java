@@ -79,6 +79,40 @@ public final class ShotDirector {
     }
     private int cuts;
 
+    // --- for the developer readout (client/DevHud) ---
+    private double lastT;
+    private V3 lastSubject = V3.ZERO;
+    private double lastVisibility = 1;
+    private String lastCutWhy = "", pickNote = "";
+    private int lastCandidates, lastAttempts;
+
+    /** Seconds the current shot has been on screen. */
+    public double shotElapsed() { return lastT - shotStart; }
+    /** Seconds it is meant to last (it may end earlier: see {@link #lastCutWhy}). */
+    public double shotDuration() { return shotDuration; }
+    /** Why the previous shot ended. */
+    public String lastCutWhy() { return lastCutWhy; }
+    /** How the current shot was chosen: its composition score, forced, or a fallback. */
+    public String pickNote() { return pickNote; }
+    /** Valid planted spots found / spots tried for the current shot. */
+    public int lastCandidates() { return lastCandidates; }
+    public int lastAttempts() { return lastAttempts; }
+    /** Share of the walker in sight from the camera (0..1, 5 points). */
+    public double walkerVisibility() { return lastVisibility; }
+    /** Camera to walker, blocks. */
+    public double cameraDistance() { return camPos.dist(lastSubject); }
+    public double fov() { return fov; }
+    public BiomeKind biome() { return biome; }
+    public boolean holding() { return holdShot; }
+
+    /** Totals start afresh (developer readout). */
+    public void resetCounts() {
+        plantedTime = followTime = 0;
+        counts.clear();
+        rejections.clear();
+        cuts = 0;
+    }
+
     public ShotDirector(long seed, Occlusion occ) {
         this.rng = new Random(seed);
         this.occ = occ;
@@ -115,6 +149,12 @@ public final class ShotDirector {
      */
     public Pose update(double t, double dt, Subject s) {
         dt = Math.max(1e-4, Math.min(dt, 0.25));
+        if (!first && !holdShot) {
+            if (type.fixed) plantedTime += dt;
+            else followTime += dt;
+        }
+        lastT = t;
+        lastSubject = s.pos();
         wet = s.inWater();
         biome = s.biome();
         if (first) headingS = s.headingDeg();
@@ -246,10 +286,18 @@ public final class ShotDirector {
         V3[] pts = {feet.up(0.25), chest, feet.up(1.65), chest.add(side), chest.sub(side)};
         int clear = 0;
         boolean[] ok = new boolean[pts.length];
-        for (int i = 0; i < pts.length; i++) if (ok[i] = !occ.blocked(cam, pts[i])) clear++;
+        for (int i = 0; i < pts.length; i++) if (ok[i] = sees(cam, pts[i])) clear++;
         // chest AND head must be in sight: feet and shoulders alone made a "visible" walker that was mostly behind a trunk
         if (!ok[1] || !ok[2]) return Math.min(clear, 1) / (double) pts.length;
         return clear / (double) pts.length;
+    }
+
+    /**
+     * A sight line from the camera: leaves never block it (the user's rule, 2026-11-01: foliage has gaps and does not spoil a shot; in a forest
+     * "view blocked" turned down nearly every planted spot, 98 of 138 for the ahead shot on one 300-block walk, and shots were cut after 1-2 s).
+     */
+    private boolean sees(V3 cam, V3 p) {
+        return !occ.blockedSolid(cam, p);
     }
 
     /**
@@ -275,7 +323,7 @@ public final class ShotDirector {
             route = java.util.List.of(s.pos().add(f.scale(5)), s.pos().add(f.scale(11)), s.pos().add(f.scale(18)), s.pos().add(f.scale(26)));
         }
         int seen = 0;
-        for (V3 r : route) if (!occ.blocked(cam, r.up(1.0)) && !occ.blocked(cam, r.up(1.65))) seen++;
+        for (V3 r : route) if (sees(cam, r.up(1.0)) && sees(cam, r.up(1.65))) seen++;
         return seen / (double) route.size();
     }
 
@@ -290,15 +338,20 @@ public final class ShotDirector {
         V3 chest = s.chest();
         // Mostly hidden (fewer than 2 of the 5 points on the walker in sight): end the shot after a moment. A trunk sliding past for half a
         // second is natural; staring at leaves is not.
-        boolean hidden = type != ShotType.HEAD_CAM && visibility(camPos, s.pos()) < CUT_BELOW;
+        lastVisibility = type == ShotType.HEAD_CAM ? 1 : visibility(camPos, s.pos());
+        boolean hidden = type != ShotType.HEAD_CAM && lastVisibility < CUT_BELOW;
         blockedFor = hidden ? blockedFor + dt : 0;
         // (no minimum shot length here: a shot that opens on a tree trunk is cut as soon as that is clear, not held for seconds)
-        // (Letting a "back in sight soon" walker stay hidden longer, up to 1.8 s, was measured: hidden time went up in forest and cherry grove.)
-        if (blockedFor > (type == ShotType.FIXED_FAR ? 0.7 : type.fixed ? 1.0 : 0.6)) return cut("hidden");
-        // Cut BEFORE the walker disappears, as an editor would: where the walker will be in about a second and a half is hidden from here.
-        if (type != ShotType.HEAD_CAM && !type.close() && elapsed > 4.0 && s.route() != null && s.route().size() > 1 && !hidden) {
-            V3 next = s.route().get(0);
-            if (occ.blocked(camPos, next.up(1.0)) && occ.blocked(camPos, next.up(1.65))) return cut("about to be hidden");
+        // (A 1.8 s "back in sight soon" tolerance raised hidden time in forest/cherry grove when measured; the user prefers shots that let the
+        // walker pass behind a trunk: 1.5 s for every shot, 2026-11-01.)
+        if (blockedFor > HIDDEN_OK_S) return cut("hidden");
+        // Cut BEFORE the walker disappears for good, as an editor would: the route ~1.5 s AND ~3 s ahead both hidden from here (one hidden
+        // point is a trunk to pass behind).
+        if (type != ShotType.HEAD_CAM && !type.close() && elapsed > 4.0 && s.route() != null && s.route().size() > 2 && !hidden) {
+            V3 next = s.route().get(0), after = s.route().get(1);
+            if (!sees(camPos, next.up(1.0)) && !sees(camPos, next.up(1.65)) && !sees(camPos, after.up(1.0)) && !sees(camPos, after.up(1.65))) {
+                return cut("about to be hidden");
+            }
         }
         if (crampedFor > (type.close() ? 0.3 : 0.5) && elapsed > 0.8) return cut("cramped");
         if (locked(type)) { // over once the walker has crossed the still frame and left it
@@ -333,6 +386,7 @@ public final class ShotDirector {
     }
 
     private boolean cut(String why) {
+        lastCutWhy = why;
         rejections.merge("cut: " + why, 1, Integer::sum);
         rejections.merge("cutby " + type + ": " + why, 1, Integer::sum);
         return true;
@@ -356,13 +410,21 @@ public final class ShotDirector {
             total += baseWeightOf(st);
             if (st.fixed) planted += baseWeightOf(st);
         }
-        boolean firstFamilyPlanted = rng.nextDouble() < planted / total;
+        // Planted (and fixed-location pan) shots are the film; following shots are B-roll, at most FOLLOW_SHARE of the screen time (user's rule,
+        // 2026-11-01). A following shot only while under budget, and then on a coin flip; the first shot of a walk is planted.
+        double filmed = plantedTime + followTime;
+        boolean firstFamilyPlanted = planted <= 0 || !(filmed > 20 && followTime / filmed < FOLLOW_SHARE && rng.nextDouble() < 0.5 && planted < total);
         ShotType pick = null;
         java.util.List<Cand> cands = new java.util.ArrayList<>();
-        for (int attempt = 0; attempt < 260 && pick == null; attempt++) { // planted cameras need a good spot: try many
+        ShotType forcedType = forced;
+        int attempt = 0;
+        for (; attempt < 260 && pick == null; attempt++) { // planted cameras need a good spot: try many
             // strict first; in a dense forest with nothing strict found, a mostly clear planted shot beats falling back to first person
             relaxed = attempt >= 120 && cands.isEmpty();
-            ShotType cand = forced != null && attempt < 8 ? forced : weightedRandom(attempt < 160 ? firstFamilyPlanted : !firstFamilyPlanted);
+            // nothing planted even relaxed (a dense forest): one more planted pass before any B-roll
+            boolean extra = firstFamilyPlanted && attempt >= 160 && attempt < 230;
+            boolean plantedNow = attempt < 160 ? firstFamilyPlanted : extra || !firstFamilyPlanted;
+            ShotType cand = forced != null && attempt < 8 ? forced : weightedRandom(plantedNow);
             if (cand == previous && forced == null) continue;
             side = rng.nextBoolean() ? 1 : -1;
             rndA = rng.nextDouble();
@@ -401,9 +463,15 @@ public final class ShotDirector {
             int m = screenDirection(best.d, s);
             if (m != 0) lastScreenDir = m;
             rejections.merge("picked " + pick + " (score " + Math.round(bestScore) + ")", 1, Integer::sum);
+            pickNote = "best of " + cands.size() + " spots, score " + Math.round(bestScore) + (relaxed ? " (relaxed)" : "");
+        } else if (pick != null) {
+            pickNote = (forcedType != null && pick == forcedType ? (forcedType == ShotType.FIXED_SUN ? "sun shot" : "forced")
+                    : forcedType != null ? "first that fit (" + forcedType + " found no spot)" : "first that fit") + (relaxed ? " (relaxed)" : "");
         }
+        lastCandidates = cands.size();
+        lastAttempts = attempt;
         if (pick == null) { // no planted spot works here: use the nicest following shot that fits, else the head-cam
-            for (ShotType fb : new ShotType[] {ShotType.OVER_SHOULDER, ShotType.SIDE, ShotType.CHASE_QUARTER, ShotType.CHASE_LOW, ShotType.LEG_TRACK}) {
+            for (ShotType fb : new ShotType[] {ShotType.OVER_SHOULDER, ShotType.SIDE, ShotType.CHASE_QUARTER, ShotType.LEG_TRACK}) {
                 side = rng.nextBoolean() ? 1 : -1;
                 type = fb;
                 if (fb.factor(biome) > 0 && acceptable(fb, desired(t, s, true), s)) {
@@ -411,7 +479,9 @@ public final class ShotDirector {
                     break;
                 }
             }
+            pickNote = "fallback: no planted spot fits";
             if (pick == null) {
+                pickNote = "fallback: nothing fits, first person";
                 pick = ShotType.HEAD_CAM;
                 fallbackHeadCam = true; // a bridge until something better fits (dense forest), not a long first-person stretch
             }
@@ -423,6 +493,7 @@ public final class ShotDirector {
         shotStart = t;
         for (int i = 0; i < swayPhase.length; i++) swayPhase[i] = rng.nextDouble() * Math.PI * 2;
         shotDuration = ((pick.fixed ? 16.0 : 10.0) + rng.nextDouble() * (pick.fixed ? 12.0 : 8.0)) * lengthScale * pick.durationFactor(); // slow, patient cutting
+        if (!pick.fixed && pick != ShotType.ORBIT) shotDuration = Math.min(shotDuration, FOLLOW_MAX_S); // B-roll is short
         if (fallbackHeadCam) shotDuration = Math.max(MIN_SHOT_S, 5.0 + rng.nextDouble() * 2.0);
         fallbackHeadCam = false;
         orbitAngle = orbitAngleFor(headingS);
@@ -510,10 +581,11 @@ public final class ShotDirector {
             boolean airborne = cand == ShotType.FIXED_VISTA || cand == ShotType.FIXED_HIGH;
             double drop = cand == ShotType.FIXED_VISTA ? 18.0 : 14.0; // a crane shot still needs ground somewhere below
             double lo = cand == ShotType.FIXED_VISTA ? 26 : cand == ShotType.FIXED_NEAR_MOB ? 12 : cand == ShotType.FIXED_TATAMI ? 8 : cand == ShotType.FIXED_SUN ? 12
-                    : cand == ShotType.FIXED_TELE ? 40 : cand == ShotType.FIXED_AXIS ? 24 : cand == ShotType.FIXED_FAR ? 85 : 14;
+                    : cand == ShotType.FIXED_TELE ? 40 : cand == ShotType.FIXED_AXIS ? 24 : cand == ShotType.FIXED_FAR ? farBand()[0] : 14;
             double hi = cand == ShotType.FIXED_VISTA ? 54 : cand == ShotType.FIXED_TELE ? 80 : cand == ShotType.FIXED_TATAMI ? 30 : cand == ShotType.FIXED_SUN ? 42
-                    : cand == ShotType.FIXED_AXIS ? 52 : cand == ShotType.FIXED_FAR ? Math.min(150, occ.viewRange() * 0.9) : 46;
-            if (dist <= lo || dist >= hi) return reject(cand, "distance");
+                    : cand == ShotType.FIXED_AXIS ? 52 : cand == ShotType.FIXED_FAR ? farBand()[1] : 46;
+            if (dist <= lo) return reject(cand, "too near");
+            if (dist >= hi) return reject(cand, "too far");
             if (occ.solidAt(d.pos)) return reject(cand, "inside terrain");
             if (!lensClear(d.pos, locked(cand) ? d.look : chest)) return reject(cand, "lens against a block"); // leaves filling the picture
             // The walker must be clearly in sight, now and along the way ahead (else the shot ends with the walker behind a tree).
@@ -540,6 +612,12 @@ public final class ShotDirector {
         // Not shoved into a tree or a wall: keep most of the intended distance, and the walker must really be visible.
         if (!(got >= Math.max(3.2, want * 0.7) && visibility(pulled, s.pos()) >= SEE_NOW_FOLLOWING)) return false;
         return followingStaysClear(t0, s) || reject(cand, "cramped ahead");
+    }
+
+    /** The far shot's distance from the walker, blocks: as far as the world is drawn allows (render distance 4 = ~56 blocks: 25-50). */
+    private double[] farBand() {
+        double vr = occ.viewRange();
+        return new double[] {Math.min(60, vr * 0.45), Math.min(150, vr * 0.9)};
     }
 
     private record Cand(ShotType type, int side, double a, double b, double c, V3 poi, Desired d) {}
@@ -619,6 +697,18 @@ public final class ShotDirector {
 
     private int sunDone = -1;
     private boolean fallbackHeadCam, relaxed;
+
+    /** Following shots' share of the screen time at most (the rest is planted / fixed-location pan shots). */
+    static final double FOLLOW_SHARE = 0.25;
+    /** A following shot lasts at most this long (seconds), whatever the shot length setting. */
+    static final double FOLLOW_MAX_S = 12;
+    /** The walker may be out of sight this long (seconds) before a shot is cut: running past a trunk is part of a shot (user's rule). */
+    static final double HIDDEN_OK_S = 1.5;
+    private double plantedTime, followTime;
+
+    /** Screen time so far, seconds: planted shots, following shots (the closing orbit not counted). */
+    public double plantedTime() { return plantedTime; }
+    public double followTime() { return followTime; }
 
     private double weightOf(ShotType st) {
         return st == ShotType.FIXED_NEAR_MOB && pois.isEmpty() ? 0 : st.weight * st.factor(biome);
@@ -743,8 +833,12 @@ public final class ShotDirector {
             }
             case FIXED_FAR: {
                 // Far out on high ground with an extreme lens. Needs real, loaded terrain under it: otherwise reject (NaN).
-                V3 anchor = routeAnchor(s, f, p);
-                V3 xz = anchor.add(r.scale(side * (55 + 45 * rndA))).add(f.scale(30 + 50 * rndB));
+                // Placed inside its own distance band ({@link #farBand}), 60-90 degrees off the way ahead (the walker crosses the frame rather
+                // than walking up to the lens, so it stays far): offsets from a point ahead on the
+                // route put most spots outside it (124 of 159 tries turned down for distance in a forest).
+                double[] band = farBand();
+                double dist = band[0] + (band[1] - band[0]) * (0.3 + 0.55 * rndA), ang = Math.toRadians(side * (60 + 30 * rndB));
+                V3 xz = p.add(f.scale(dist * Math.cos(ang))).add(r.scale(dist * Math.sin(ang)));
                 V3 g = occ.surfaceBelow(new V3(xz.x(), p.y() + 40, xz.z()), 100);
                 if (g == null) return new Desired(new V3(Double.NaN, 0, 0), chest, 10, 0.3);
                 return new Desired(new V3(xz.x(), g.y() + 5 + 8 * rndC, xz.z()), chest, 8.5 + 4 * rndC, 0.3);

@@ -43,7 +43,7 @@ public enum ShotType {
     LEG_TRACK(3, false),
 
     /** Behind and just above the walker, looking at them. */
-    CHASE_LOW(3, false),
+    CHASE_LOW(0, false), // (out of the mix: the user finds it ugly, 2026-11-01; still there to cut to or turn on in Shot mix)
     /** Behind and to one side (three-quarter rear view). */
     CHASE_QUARTER(2, false),
     /** Further back and higher, looking slightly ahead of the walker. */
@@ -91,7 +91,7 @@ public enum ShotType {
         return switch (b) {
             case PLAINS -> switch (this) { case FIXED_VISTA, FIXED_TELE, FIXED_FAR -> 1.2; case FIXED_TATAMI -> 1.5; default -> 1; };
             case FOREST -> switch (this) {
-                case FIXED_VISTA -> 0.5; case FIXED_TELE -> 0.4; case FIXED_FAR -> 0.3; case FIXED_AHEAD, FIXED_HIGH -> 0.8;
+                case FIXED_VISTA -> 0.5; case FIXED_TELE -> 0.4; case FIXED_FAR -> 2.5; case FIXED_AHEAD, FIXED_HIGH -> 0.8; // (far: user's wish, 2026-11-01)
                 case FIXED_LOW, FIXED_NEAR_MOB -> 1.3; case OVER_SHOULDER, HEAD_CAM, CHASE_LOW -> 1.5; default -> 1; };
             case JUNGLE -> switch (this) {
                 case FIXED_VISTA -> 0.4; case FIXED_TELE, FIXED_FAR -> 0.2; case FIXED_HIGH -> 0.6; case FIXED_AHEAD -> 0.7;

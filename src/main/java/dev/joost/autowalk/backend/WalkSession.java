@@ -55,6 +55,11 @@ public interface WalkSession {
         return false;
     }
 
+    /** Digging/building out of a trap: the path-finder must aim at blocks itself (no human look over its rotation). */
+    default boolean digging() {
+        return false;
+    }
+
     /** Whether the path-finder is following a path right now (false while idle or failing to find one). */
     default boolean pathing() {
         return true;

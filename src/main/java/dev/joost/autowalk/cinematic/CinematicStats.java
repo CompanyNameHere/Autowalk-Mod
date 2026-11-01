@@ -27,14 +27,14 @@ public final class CinematicStats {
         V3 chest = s.chest();
         V3 to = chest.sub(pose.pos());
         double dist = to.len();
-        boolean hidden = occ.blocked(pose.pos(), chest);
+        boolean hidden = occ.blockedSolid(pose.pos(), chest); // (leaves do not hide the walker: the same rule as the shot choice)
         if (pose.shot() != ShotType.HEAD_CAM) { // head, feet or a shoulder behind something (the chest may still be in sight)
             V3 los = chest.sub(pose.pos());
             double h = Math.max(1e-6, los.horizontal());
             V3 side = new V3(-los.z() / h * 0.32, 0, los.x() / h * 0.32);
             V3[] pts = {s.pos().up(0.25), chest, s.pos().up(1.65), chest.add(side), chest.sub(side)};
             int clear = 0;
-            for (V3 q : pts) if (!occ.blocked(pose.pos(), q)) clear++;
+            for (V3 q : pts) if (!occ.blockedSolid(pose.pos(), q)) clear++;
             if (clear < 4) partly += dt;
         }
         double wantYaw = Math.toDegrees(Math.atan2(-to.x(), to.z()));

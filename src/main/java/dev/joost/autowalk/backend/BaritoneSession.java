@@ -182,6 +182,23 @@ final class BaritoneSession implements WalkSession {
         BaritoneOverrides.applyAfterProfile(s);
     }
 
+    /**
+     * At the bottom of a pit: walking (1 step up, drops of up to 3, 2 high) gets nowhere further than {@link #PIT_REACH} blocks from here.
+     * Seen on a 5000-block night walk: a detour went down a 1-2 wide crack in 2-3 block drops and stood 7 deep with stone on all sides,
+     * "no path" in every direction. A player digs or pillars out of that; a walker on open ground with no path does not dig.
+     */
+    static boolean enclosed(LocalPlayer p) {
+        return dev.joost.autowalk.core.Pit.enclosed(new dev.joost.autowalk.mc.McWorldView(p.level()), p.getBlockX(), p.getBlockY(), p.getBlockZ(), PIT_REACH);
+    }
+
+    /** (6 was too short: the real crack runs 15+ blocks along its floor, all of it 5-7 below the ground beside it) */
+    private static final int PIT_REACH = 16;
+
+    @Override
+    public boolean digging() {
+        return digUntil > 0;
+    }
+
     /** Digging out needs something to dig with: without a pickaxe in the pack there is no dig mode (and a sealed-in walker simply fails). */
     private static boolean hasPickaxe(LocalPlayer p) {
         for (int i = 0; i < 36; i++) if (p.getInventory().getItem(i).getItem() instanceof net.minecraft.world.item.PickaxeItem) return true;
@@ -446,7 +463,7 @@ final class BaritoneSession implements WalkSession {
         // Standing still although Baritone says it has a path and is following it: stuck on something it thinks it can walk (seen in a
         // swamp at the end of a boat trip, re-planned 25 times in 2 minutes without moving a block). madeProgress() never held there: the
         // session was fresh from the boat. A "no path" spot is not this (it fails, it does not stand "pathing").
-        if (Double.isNaN(stillX) || Math.hypot(p.getX() - stillX, p.getZ() - stillZ) > STILL_RADIUS || !active || detour != null || swimTicks > 0) {
+        if (Double.isNaN(stillX) || Math.hypot(p.getX() - stillX, p.getZ() - stillZ) > STILL_RADIUS || !active || detour != null || swimTicks > 0 || digUntil > 0) {
             stillX = p.getX();
             stillZ = p.getZ();
             stillTick = ticks;
@@ -494,9 +511,10 @@ final class BaritoneSession implements WalkSession {
             idleTicks = 0;
             return;
         }
-        if (idleTicks >= (calcFailed ? 12 : GIVE_UP_IDLE_TICKS) && retries >= MAX_RETRIES && !digTried && digUntil == 0 && AutowalkConfig.digOut && hasPickaxe(p)) {
+        if (idleTicks >= (calcFailed ? 12 : GIVE_UP_IDLE_TICKS) && retries >= MAX_RETRIES && !digTried && digUntil == 0 && hasPickaxe(p)
+                && (AutowalkConfig.digOut || enclosed(p))) {
             digTried = true;
-            log("no way out on foot: digging and building for a while");
+            log("no way out on foot" + (AutowalkConfig.digOut ? "" : " (in a pit)") + ": digging and building for a while");
             dev.joost.autowalk.client.AutowalkClient.noticeFromBackend("Stuck: digging out");
             setDigging(true);
             digUntil = ticks + 3000; // shortened once it walks again (above)

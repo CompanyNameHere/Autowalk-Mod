@@ -134,6 +134,14 @@ public final class CinematicCamera {
         }
     }
 
+    /** Developer mode: the readout's totals start afresh (a new director keeps the current shot going until the next cut). */
+    public static void resetCounts() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!active || mc.level == null || mc.player == null) return;
+        stats = new CinematicStats(new McOcclusion(mc.level, mc.player), 16.0 / 9.0);
+        if (director != null) director.resetCounts();
+    }
+
     public static void cut(ShotType specific) {
         if (director != null) director.requestCut(specific);
     }
@@ -290,6 +298,7 @@ public final class CinematicCamera {
     @SubscribeEvent
     static void onGui(RenderGuiLayerEvent.Pre event) {
         if (!active) return;
+        if (event.getName().equals(DevHud.ID)) return; // developer readout: in every shot
         if (firstPerson()) event.setCanceled(true); // the eye-level shot is a clean frame: the arm, but no crosshair, hotbar, chat or readouts
         else if (!event.getName().equals(VanillaGuiLayers.CHAT) && !event.getName().equals(EtaHud.ID)) event.setCanceled(true);
     }
@@ -297,7 +306,7 @@ public final class CinematicCamera {
     /** The eye-level shot: the whole GUI pass, so other mods' overlays drawn after the layers (Xaero's minimap) go too. */
     @SubscribeEvent
     static void onGuiPass(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {
-        if (firstPerson()) event.setCanceled(true);
+        if (firstPerson() && !DevHud.shown()) event.setCanceled(true); // (developer readout on: the layers are hidden one by one instead)
     }
 
     /** Horizontal unit vector toward the sun while it is rising (east) or setting (west), else null. */

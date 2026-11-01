@@ -724,9 +724,13 @@ public final class ClientSelfTest {
                 ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(2);
             }
             case 138 -> net.minecraft.client.Screenshot.grab(shots, "screen_camera.png", mc.getMainRenderTarget(), c -> { });
-            case 139 -> ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(3);
+            case 139 -> {
+                dev.joost.autowalk.client.AutowalkConfig.devMode = true; // (the screenshot shows the developer tools)
+                ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(3);
+            }
             case 140 -> {
                 net.minecraft.client.Screenshot.grab(shots, "screen_advanced.png", mc.getMainRenderTarget(), c -> { });
+                dev.joost.autowalk.client.AutowalkConfig.devMode = false;
                 ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(0);
                 mc.setScreen(null);
                 cmd.sendCommand("autowalk stop");
@@ -784,7 +788,7 @@ public final class ClientSelfTest {
     // --- auto-eat + auto-boat on a real client (TravelChecks): two simulated crossings, both starting hungry with a boat ---
     //   lake_from_shore: an 80x161 lake, 3 deep, starting on the bank (Baritone swims it rather than walk round).
     //   sea_from_water:  a 220-block sea, 7 deep, walled in, starting while already swimming; the far shore is beyond render distance.
-    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "lake_from_shore", "sea_from_water"};
+    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "pit_dig", "lake_from_shore", "sea_from_water"};
     // bed_night: flat land at night with a bed in the pack and auto-bed on: it must sleep to morning, take the bed along and arrive.
     private static int bedSleepTicks, bedMaxBlocks;
     private static long bedStartDay;
@@ -809,6 +813,10 @@ public final class ClientSelfTest {
         }
         if (name.equals("bed_night")) {
             bedStep(mc, t);
+            return;
+        }
+        if (name.equals("pit_dig")) {
+            pitStep(mc, t);
             return;
         }
         if (name.startsWith("guard_")) {
@@ -953,6 +961,62 @@ public final class ClientSelfTest {
     private static double guardX, guardZ;
     private static int guardArrivedAt, guardSpawnAt;
     private static boolean guardSawOtherShot;
+
+    // pit_dig: standing in a 1x7 slot between stone walls 7 high (a crack a walk went down and could not climb out of), with a stone
+    // pickaxe and cobblestone: "no path" on foot, so it must dig/build out and arrive 50 blocks east.
+    private static void pitStep(Minecraft mc, int t) {
+        MinecraftServer server = mc.getSingleplayerServer();
+        var p = mc.player;
+        if (t == 1) {
+            server.execute(() -> {
+                ServerLevel level = server.overworld();
+                server.setDifficulty(Difficulty.PEACEFUL, true);
+                server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+                level.setDayTime(6000);
+                var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+                var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+                for (int x = 7; x <= 13; x++)
+                    for (int z = -3; z <= 9; z++)
+                        for (int y = -60; y <= -54; y++)
+                            level.setBlock(new BlockPos(x, y, z), x == 10 && z >= 0 && z <= 6 ? air : stone, 2 | 16);
+                ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                sp.teleportTo(level, 10.5, -60, 3.5, -90f, 0f);
+                var inv = sp.getInventory();
+                inv.clearContent();
+                inv.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE_PICKAXE));
+                inv.setItem(1, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.COBBLESTONE, 32));
+                inv.selected = 0;
+            });
+        }
+        if (t < 80) return;
+        if (t == 80) {
+            AutowalkClient.start(Pos.anyY(60, 3), 1);
+            return;
+        }
+        var s = AutowalkClient.session();
+        boolean over = s == null || s.state() != WalkSession.State.RUNNING || t > 80 + 20 * 150;
+        if (!over) return;
+        String state = s == null ? "CANCELLED" : s.state().name();
+        boolean arrived = state.equals("ARRIVED") && Math.hypot(p.getX() - 60, p.getZ() - 3) < 4;
+        int bad = bedCheckN("pit_dig", "dug_out_and_arrived", arrived, "state " + state + (s == null ? "" : " " + s.detail())
+                + String.format(Locale.ROOT, " at %.1f,%.1f,%.1f", p.getX(), p.getY(), p.getZ()));
+        System.out.println("[autowalk-travel] pit_dig: " + (bad == 0 ? "all ok" : "FAILED") + " (" + (t - 80) + " ticks)");
+        if (bad > 0 && s != null) for (String e : s.events()) if (!e.contains("CANCELED")) System.out.println("[autowalk-pit] " + e);
+        AutowalkClient.stop();
+        server.execute(() -> {
+            ServerLevel level = server.overworld();
+            for (int x = 7; x <= 13; x++) for (int z = -3; z <= 9; z++) for (int y = -60; y <= -50; y++)
+                level.setBlock(new BlockPos(x, y, z), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2 | 16);
+        });
+        travelFailures += bad;
+        travelIdx++;
+        phaseTicks = 0;
+        server_reset(mc);
+        if (travelIdx >= TRAVEL.length) {
+            failures += travelFailures;
+            finish();
+        }
+    }
 
     // guard_skeleton: the same, but a skeleton 9 blocks off the spot (no shove): it must be run at and killed, not blocked for ever.
     private static void guardStep(Minecraft mc, int t, String name) {

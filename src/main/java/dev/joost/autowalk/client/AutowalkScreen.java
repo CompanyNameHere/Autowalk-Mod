@@ -34,7 +34,7 @@ import net.minecraft.network.chat.Component;
  *   <li><b>Travel</b>: the basics (fast mode, parkour, eat, boat, bed, armor, fight back, arrival time), and under "More options" the
  *       fine print (when to eat, boat length, food saving, hunting, monsters, shield, what takes control back).</li>
  *   <li><b>Camera</b>: the movie camera and the route line.</li>
- *   <li><b>Advanced</b>: which pathfinder, debug chat.</li>
+ *   <li><b>Advanced</b>: developer mode, and with it the tuning tools (shot readout, debug chat, pathfinder, shot mix, animals, cut buttons).</li>
  * </ul>
  * Every control has an {@code /autowalk ...} command twin and calls the same code; settings are saved as they change.
  */
@@ -318,6 +318,9 @@ public final class AutowalkScreen extends Screen {
         return tab;
     }
 
+    /** Cells that always take a whole row (section switches). */
+    private final java.util.Set<AbstractWidget> wide = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
     private final class GridList extends ContainerObjectSelectionList<GridRow> {
         GridList(Minecraft mc) {
             super(mc, 300, 100, 0, ROW);
@@ -330,9 +333,22 @@ public final class AutowalkScreen extends Screen {
 
         void fill(int cols, AbstractWidget[] cells, List<Component> notes) {
             List<GridRow> rows = new ArrayList<>();
-            List<AbstractWidget> live = new ArrayList<>();
-            for (AbstractWidget w : cells) if (w != null) live.add(w);
-            for (int i = 0; i < live.size(); i += cols) rows.add(new GridRow(live.subList(i, Math.min(live.size(), i + cols)), null));
+            List<AbstractWidget> row = new ArrayList<>();
+            for (AbstractWidget w : cells) {
+                if (w == null) continue;
+                if (wide.contains(w)) { // a row of its own
+                    if (!row.isEmpty()) rows.add(new GridRow(row, null));
+                    rows.add(new GridRow(List.of(w), null));
+                    row = new ArrayList<>();
+                    continue;
+                }
+                row.add(w);
+                if (row.size() == cols) {
+                    rows.add(new GridRow(row, null));
+                    row = new ArrayList<>();
+                }
+            }
+            if (!row.isEmpty()) rows.add(new GridRow(row, null));
             for (Component n : notes) rows.add(new GridRow(List.of(), n));
             replaceEntries(rows);
         }
@@ -451,7 +467,16 @@ public final class AutowalkScreen extends Screen {
     }
 
     private PanelTab advancedTab() {
-        return gridTab("Advanced", this::advancedNotes,
+        AbstractWidget devToggle = toggle(AutowalkConfig.devMode, "Developer mode", "Tools for tuning the mod: a readout of what the movie camera is doing, debug chat, the pathfinder, the shot mix, and buttons to cut to any shot. Off for normal play.",
+                v -> {
+                    AutowalkConfig.devMode = v;
+                    repositionElements();
+                });
+        wide.add(devToggle);
+        AbstractWidget[] devTools = {
+                toggle(AutowalkConfig.devOverlay, "Shot readout", "Top-left while the movie camera films: the shot, its share of cuts here, how long it has been on and will last, how it was chosen, camera distance and lens, how much of you is in sight, why the last shot ended, and totals.",
+                        v -> AutowalkConfig.devOverlay = v),
+                toggle(AutowalkConfig.debug, "Debug chat", "Explains in chat what the walker is thinking: routes, replans, boats, meals, cuts.", v -> AutowalkConfig.debug = v),
                 CycleButton.<AutowalkConfig.Backend>builder(v -> Component.literal(switch (v) {
                             case AUTO -> "Automatic";
                             case BARITONE -> "Baritone";
@@ -466,7 +491,20 @@ public final class AutowalkScreen extends Screen {
                         .tooltip(Tooltip.create(Component.literal("Which cinematic shots are used and how often, also per kind of terrain."))).build(),
                 Button.builder(Component.literal("Animals to film..."), b -> minecraft.setScreen(new AnimalsScreen(this))).size(150, BTN)
                         .tooltip(Tooltip.create(Component.literal("Choose which animals the cinematic camera may follow. Bats, fish and similar are left out by default."))).build(),
-                toggle(AutowalkConfig.debug, "Debug chat", "Explains in chat what the walker is thinking: routes, replans, boats, meals.", v -> AutowalkConfig.debug = v));
+                Button.builder(Component.literal("Cut now"), b -> CinematicCamera.cut(null)).size(150, BTN)
+                        .tooltip(Tooltip.create(Component.literal("The movie camera picks a new shot right away (while a walk is being filmed)."))).build(),
+                CycleButton.<dev.joost.autowalk.cinematic.ShotType>builder(v -> Component.literal(v.name().toLowerCase()))
+                        .withValues(dev.joost.autowalk.cinematic.ShotType.values()).withInitialValue(dev.joost.autowalk.cinematic.ShotType.FIXED_AHEAD)
+                        .withTooltip(v -> Tooltip.create(Component.literal("Click to cut to this shot now (it gets 8 tries to find a spot). Same as /autowalk cinematic cut <shot>.")))
+                        .create(0, 0, 150, BTN, Component.literal("Cut to"), (b, v) -> CinematicCamera.cut(v)),
+                Button.builder(Component.literal("Reset shot counts"), b -> CinematicCamera.resetCounts()).size(150, BTN)
+                        .tooltip(Tooltip.create(Component.literal("Starts the readout's totals (cuts per minute, hidden time, shots used) afresh."))).build()};
+        return gridTab("Advanced", this::advancedNotes, () -> {
+            var cells = new ArrayList<AbstractWidget>();
+            cells.add(devToggle);
+            if (AutowalkConfig.devMode) cells.addAll(List.of(devTools));
+            return cells.toArray(AbstractWidget[]::new);
+        });
     }
 
     private List<Component> advancedNotes() {
