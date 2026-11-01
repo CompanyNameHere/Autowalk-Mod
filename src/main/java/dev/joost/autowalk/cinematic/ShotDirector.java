@@ -293,8 +293,9 @@ public final class ShotDirector {
     }
 
     /**
-     * A sight line from the camera: leaves never block it (the user's rule, 2026-11-01: foliage has gaps and does not spoil a shot; in a forest
-     * "view blocked" turned down nearly every planted spot, 98 of 138 for the ahead shot on one 300-block walk, and shots were cut after 1-2 s).
+     * A sight line from the camera: a couple of leaves do not block it (the user's rule, 2026-11-01: foliage has gaps and does not spoil a shot;
+     * in a forest "view blocked" turned down nearly every planted spot, 98 of 138 for the ahead shot on one 300-block walk, and shots were cut
+     * after 1-2 s). A whole canopy does (with none counted, a far shot was framed through a tree crown).
      */
     private boolean sees(V3 cam, V3 p) {
         return !occ.blockedSolid(cam, p);

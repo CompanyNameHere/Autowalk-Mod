@@ -120,6 +120,8 @@ public final class AutowalkConfig {
 
     /** Developer mode: the shot readout in the top-left corner ({@link DevHud}). {@code /autowalk dev overlay on|off}. */
     public static volatile boolean devOverlay = !"false".equals(System.getProperty("autowalk.devoverlay"));
+    /** The one-time "press H" hint has been shown (saved, so it appears on the very first join only). Test runs never show it. */
+    public static volatile boolean welcomed = testRun();
 
     /** During a walk, pressing a movement key (or shift) hands control back. */
     public static volatile boolean keyCancel = !"false".equals(System.getProperty("autowalk.keycancel"));
@@ -127,7 +129,7 @@ public final class AutowalkConfig {
     // ---- saved between game sessions (config/autowalk.properties). Test runs never read or write it. ----
 
     private static final String[] KEYS = {"autoeat", "autoeat.at", "autoboat", "autobed", "avoid", "fightback", "autoarmor", "autoboat.min", "eta", "cinematic",
-            "cinematic.target", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "ignoredmobs", "shotlength", "shots", "backend", "debug", "dev", "devoverlay"};
+            "cinematic.target", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "ignoredmobs", "shotlength", "shots", "backend", "debug", "dev", "devoverlay", "welcomed"};
     private static boolean loaded;
     /** Bumped when defaults change on purpose: a file from before keeps the player's other settings but takes the new defaults of {@link #RESET_AT_2}. */
     private static final String DEFAULTS = "2";
@@ -203,6 +205,7 @@ public final class AutowalkConfig {
             case "debug" -> debug = Boolean.parseBoolean(v);
             case "dev" -> devMode = Boolean.parseBoolean(v);
             case "devoverlay" -> devOverlay = Boolean.parseBoolean(v);
+            case "welcomed" -> welcomed = Boolean.parseBoolean(v);
             default -> { }
         }
     }
@@ -241,6 +244,7 @@ public final class AutowalkConfig {
             case "debug" -> String.valueOf(debug);
             case "dev" -> String.valueOf(devMode);
             case "devoverlay" -> String.valueOf(devOverlay);
+            case "welcomed" -> String.valueOf(welcomed);
             default -> "";
         };
     }

@@ -6,8 +6,8 @@ public interface Occlusion {
     boolean blocked(V3 a, V3 b);
 
     /**
-     * As {@link #blocked(V3, V3)}, but leaves never count (the user's rule: foliage has gaps and does not spoil a shot). Logs, terrain and
-     * other solid blocks still block.
+     * As {@link #blocked(V3, V3)}, but a couple of leaf blocks are seen through (the user's rule: foliage has gaps and does not spoil a
+     * shot); a canopy several leaves deep, logs, terrain and other solid blocks still block.
      */
     default boolean blockedSolid(V3 a, V3 b) {
         return blocked(a, b);

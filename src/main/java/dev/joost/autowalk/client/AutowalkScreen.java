@@ -403,8 +403,8 @@ public final class AutowalkScreen extends Screen {
                         v -> AutowalkConfig.autoArmor = v),
                 toggle(AutowalkConfig.fightBack, "Fight back", "When a zombie, spider or similar monster gets within reach, stops, faces it and hits it with the best sword or axe you carry, then walks on. Never fights creepers.",
                         v -> AutowalkConfig.fightBack = v),
-                toggle(AutowalkConfig.eta, "Arrival time", "A small readout in the bottom-right corner with the time and distance left. The time is worked out as you go from how fast you are really getting closer, so it starts as a rough guess and gets more accurate the longer the walk goes on. Hills, ice and water can still change it.",
-                        v -> AutowalkConfig.eta = v)};
+                toggle(AutowalkConfig.autoShield, "Auto-shield", "With a shield in your off hand, it raises the shield for the moment an arrow is coming or a creeper is about to blow, facing it, and lowers it again. Walking slows down while the shield is up, so it is never held longer than needed.",
+                        v -> AutowalkConfig.autoShield = v)};
         AbstractWidget[] more = {
                 choice(EAT_AT, AutowalkConfig.autoEatAt, "Eat when", "How empty the hunger bar may get before eating. Also eats a little earlier when you are hurt, so you heal.",
                         v -> AutowalkConfig.autoEatAt = v),
@@ -416,8 +416,6 @@ public final class AutowalkScreen extends Screen {
                         v -> AutowalkConfig.hunt = v),
                 toggle(AutowalkConfig.avoidMonsters, "Avoid monsters", "Plans the route around hostile creatures it can see (zombies, skeletons, creepers, spiders).",
                         v -> AutowalkConfig.avoidMonsters = v),
-                toggle(AutowalkConfig.autoShield, "Auto-shield", "With a shield in your off hand, it raises the shield for the moment an arrow is coming or a creeper is about to blow, facing it, and lowers it again. Walking slows down while the shield is up, so it is never held longer than needed.",
-                        v -> AutowalkConfig.autoShield = v),
                 toggle(AutowalkConfig.keyCancel, "Keys stop walk", "Pressing a movement key (W, A, S, D) or sneak hands control back to you. Off: only the mouse, the Stop button or /autowalk stop end a walk.",
                         v -> AutowalkConfig.keyCancel = v),
                 choice(MOUSE, AutowalkConfig.mouseCancelPx, "Mouse stops walk", "Moving the mouse a lot means you want control back. How big a move it takes.",
@@ -426,11 +424,12 @@ public final class AutowalkScreen extends Screen {
             travelMore = !travelMore;
             b.setMessage(Component.literal(travelMore ? "Fewer options" : "More options..."));
             repositionElements();
-        }).size(150, BTN).tooltip(Tooltip.create(Component.literal("When to eat, how long water must be for the boat, saving food, hunting, monsters, the shield, and what hands control back to you."))).build();
+        }).size(150, BTN).tooltip(Tooltip.create(Component.literal("When to eat, how long water must be for the boat, saving food, hunting, monsters, and what hands control back to you."))).build();
+        wide.add(toggleMore);
         return gridTab("Travel", this::travelNotes, () -> {
             var cells = new ArrayList<AbstractWidget>(List.of(basic));
             if (travelMore) cells.addAll(List.of(more));
-            cells.add(toggleMore); // last, after an even number of cells: always a row of its own
+            cells.add(toggleMore); // last, a row of its own
             return cells.toArray(AbstractWidget[]::new);
         });
     }
@@ -446,24 +445,31 @@ public final class AutowalkScreen extends Screen {
     }
 
     private PanelTab cameraTab() {
+        // shot length and subjects only mean something while the movie camera is on: greyed out otherwise
+        AbstractWidget length = choice(SHOT_LEN, (int) Math.round(AutowalkConfig.shotLength * 10), "Shot length", "How long the camera stays on one shot before cutting. Shots still end early when the walker gets too close or too far away.",
+                v -> AutowalkConfig.shotLength = AutowalkConfig.applyLength(v / 10.0));
+        AbstractWidget films = CycleButton.<AutowalkConfig.CinematicTarget>builder(v -> Component.literal(v == AutowalkConfig.CinematicTarget.NEARBY ? "Me + animals" : "Just me"))
+                .withValues(AutowalkConfig.CinematicTarget.values()).withInitialValue(AutowalkConfig.cinematicTarget)
+                .withTooltip(v -> Tooltip.create(Component.literal("What the movie camera films: only you, or now and then a friendly animal nearby too.")))
+                .create(0, 0, 150, BTN, Component.literal("Films"), (b, v) -> {
+                    AutowalkConfig.cinematicTarget = v;
+                    AutowalkConfig.save();
+                });
+        length.active = films.active = AutowalkConfig.cinematic;
         return gridTab("Camera", List::of,
-                toggle(AutowalkConfig.showRoute, "Show route line", "Draws the planned way as a line on the ground and marks the destination with a pillar. Off keeps the view clean. Always hidden while the cinematic camera films.",
-                        v -> AutowalkConfig.showRoute = v),
-                toggle(AutowalkConfig.cinematic, "Cinematic shots", "Films your walk from far-away cameras, like a movie, cutting between shots. Your view comes back when you arrive or press a key. Which shots, and how often, is under Advanced.",
+                toggle(AutowalkConfig.cinematic, "Movie camera", "Films your walk from far-away cameras, like a movie, cutting between shots. Your view comes back when you arrive or press a key. Which shots, and how often, is under Advanced.",
                         v -> {
                             AutowalkConfig.cinematic = v;
+                            length.active = films.active = v;
                             if (!v) CinematicCamera.stop();
                             else if (AutowalkClient.session() != null) CinematicCamera.start();
                         }),
-                choice(SHOT_LEN, (int) Math.round(AutowalkConfig.shotLength * 10), "Shot length", "How long the camera stays on one shot before cutting. Shots still end early when the walker gets too close or too far away.",
-                        v -> AutowalkConfig.shotLength = AutowalkConfig.applyLength(v / 10.0)),
-                CycleButton.<AutowalkConfig.CinematicTarget>builder(v -> Component.literal(v == AutowalkConfig.CinematicTarget.NEARBY ? "Me + animals" : "Just me"))
-                        .withValues(AutowalkConfig.CinematicTarget.values()).withInitialValue(AutowalkConfig.cinematicTarget)
-                        .withTooltip(v -> Tooltip.create(Component.literal("What the cinematic shots film: only you, or also short shots of friendly animals nearby.")))
-                        .create(0, 0, 150, BTN, Component.literal("Films"), (b, v) -> {
-                            AutowalkConfig.cinematicTarget = v;
-                            AutowalkConfig.save();
-                        }));
+                toggle(AutowalkConfig.eta, "Arrival time", "A small readout in the bottom-right corner with the time and distance left. The time is worked out as you go from how fast you are really getting closer, so it starts as a rough guess and gets more accurate the longer the walk goes on. Hills, ice and water can still change it.",
+                        v -> AutowalkConfig.eta = v),
+                length,
+                films,
+                toggle(AutowalkConfig.showRoute, "Show route line", "Draws the planned way as a line on the ground and marks the destination with a pillar. Off keeps the view clean. Always hidden while the movie camera films.",
+                        v -> AutowalkConfig.showRoute = v));
     }
 
     private PanelTab advancedTab() {

@@ -688,3 +688,10 @@ was re-expressed as keys relative to a view looking 8 steps on and dithered: str
   target when it is beyond 2.6 blocks (a skeleton backs off; standing still landed nothing), never gives a fight up (`AutoFight.guarding`), never chases further
   than 24 blocks from the spot (`LEASH`), and below 8 health with no shield up runs from shooters (`RETREAT_HEALTH`). With a sword: skeleton dead in ~9 s, 2-3 damage
   (was 12-22 s, 5-15). Bare-handed (`guard_skeleton_bare`): before 1 death in 2; now alive 3/3 + 1 (19-27 damage), the skeleton survives; pass = alive and within 30 of the spot.
+
+## UX pass (2026-11-01, from a screenshot review of the menus and a filmed 250-block walk)
+- Sight lines see through up to 2 leaf blocks (`McOcclusion.LEAVES_SEEN_THROUGH`); a canopy 3+ deep blocks again. With leaves never counting, shots were framed
+  through tree crowns (a far shot ~90% leaves). Same seed/route: hidden 11.5% -> 7.4% (one run each).
+- First join: two chat lines on how to start (H / `/autowalk goto` / map right-click) and stop a walk, once (`AutowalkConfig.welcomed`, saved; test runs never show it).
+- Menu: "Arrival time" moved to the Camera tab, Auto-shield into the Travel basics, "Cinematic shots" renamed "Movie camera"; Shot length / Films are greyed out while it is off.
+- `/autowalk status` and `/autowalk config` speak plain words ("Walking to x, z: 340 blocks to go, about 4:15 left."); the backend line only with debug or dev mode.

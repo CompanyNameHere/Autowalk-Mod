@@ -33,14 +33,20 @@ public final class McOcclusion implements Occlusion {
         return clip(a, b).getType() != HitResult.Type.MISS;
     }
 
+    /** Leaf blocks a sight line may pass through and still count as clear: a tree's edge has gaps, a whole canopy does not. */
+    static final int LEAVES_SEEN_THROUGH = 2;
+
     @Override
     public boolean blockedSolid(V3 a, V3 b) {
         Vec3 from = vec(a), to = vec(b);
         if (from.distanceToSqr(to) < 1e-6) return false;
-        // vanilla's own block-by-block ray walk, skipping leaves
+        // vanilla's own block-by-block ray walk; a few leaf blocks are seen through, a canopy (3+ deep along the line) is not.
+        // (Leaves never counting at all framed whole shots through tree crowns: a far shot that was 90% leaves, 2026-11-01.)
+        int[] leaves = {0};
         Boolean hit = net.minecraft.world.level.BlockGetter.traverseBlocks(from, to, level, (lvl, pos) -> {
             BlockState st = lvl.getBlockState(pos);
-            if (st.isAir() || st.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) return null;
+            if (st.isAir()) return null;
+            if (st.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock) return ++leaves[0] > LEAVES_SEEN_THROUGH ? Boolean.TRUE : null;
             var shape = st.getVisualShape(lvl, pos, net.minecraft.world.phys.shapes.CollisionContext.empty());
             return shape.isEmpty() || lvl.clipWithInteractionOverride(from, to, pos, shape, st) == null ? null : Boolean.TRUE;
         }, lvl -> Boolean.FALSE);

@@ -272,6 +272,15 @@ public final class AutowalkClient {
     private static String noticeText;
     private static long noticeAt;
 
+    /** First join with the mod: how to start a walk and how to stop one (a new player otherwise has no way to find the H screen). Once. */
+    private static void welcome(LocalPlayer p) {
+        AutowalkConfig.welcomed = true;
+        AutowalkConfig.save();
+        String key = Keys.HOMES.getTranslatedKeyMessage().getString();
+        p.displayClientMessage(Msg.line("Press " + key + " to pick a place and walk there, or type /autowalk goto <x> <z>."), false);
+        p.displayClientMessage(Msg.line("Any movement key stops the walk. On Xaero's World Map or JourneyMap: right-click, then \"Autowalk here\"."), false);
+    }
+
     /** A short heads-up for the player ("couldn't place the boat"), drawn small above the hotbar instead of in chat. */
     static void notice(String text) {
         noticeText = text;
@@ -363,6 +372,7 @@ public final class AutowalkClient {
             joinCmdDone = true;
             for (String c : JOIN_CMD.split(";")) if (!c.isBlank()) p.connection.sendCommand(c.trim());
         }
+        if (p.tickCount == 60 && !AutowalkConfig.welcomed) welcome(p);
         boolean overlays = AutowalkConfig.showRoute && !CinematicCamera.active();
         if (overlays != overlaysShown && BaritoneLoader.available()) { // Baritone's route line and goal pillar: off unless asked for
             overlaysShown = overlays;
@@ -961,24 +971,34 @@ public final class AutowalkClient {
         WalkSession s = session;
         LocalPlayer p = Minecraft.getInstance().player;
         if (s == null || p == null) {
-            src.sendSuccess(() -> Msg.line("idle" + (arrivedAtNanos != 0 ? " (last walk " + lastReported.name().toLowerCase() + ")" : "")), false);
+            String last = arrivedAtNanos == 0 ? "" : lastReported == WalkSession.State.ARRIVED ? " The last walk arrived."
+                    : lastReported == WalkSession.State.FAILED ? " The last walk found no way there." : "";
+            src.sendSuccess(() -> Msg.line("Not walking." + last), false);
             return 1;
         }
-        String doing = AutoBed.active() ? "sleeping (" + AutoBed.describe() + ")" : AutoBoat.active() ? "boating (" + AutoBoat.describe() + ")" : s.state().name().toLowerCase();
-        src.sendSuccess(() -> Msg.line(doing + " via " + s.backendName() + " to " + s.goal()
-                + ", " + dev.joost.autowalk.core.Eta.formatDistance(remaining) + " to go, ETA " + dev.joost.autowalk.core.Eta.format(eta.seconds())
-                + (s.detail() == null || s.detail().isBlank() ? "" : " - " + s.detail())), false);
+        String doing = AutoBed.active() ? "Sleeping" : AutoBoat.active() ? "Rowing" : AutoEat.busy() ? "Eating"
+                : s.state() == WalkSession.State.ARRIVED ? "Arrived at" : s.state() == WalkSession.State.FAILED ? "No way found to" : "Walking to";
+        var g = s.goal();
+        String to = g.x() + (g.y() == dev.joost.autowalk.core.Pos.ANY_Y ? "" : ", " + g.y()) + ", " + g.z();
+        double secs = eta.seconds();
+        String left = Double.isNaN(secs) || secs <= 0 ? "" : ", about " + dev.joost.autowalk.core.Eta.format(secs) + " left";
+        src.sendSuccess(() -> Msg.line(doing + (doing.endsWith("to") || doing.endsWith("at") ? " " + to : "") + ": "
+                + dev.joost.autowalk.core.Eta.formatDistance(remaining) + " to go" + left + "."), false);
+        if (AutowalkConfig.debug || AutowalkConfig.devMode) // the technical line (backend, its own state) only for those who asked for it
+            src.sendSuccess(() -> Msg.debug(s.backendName() + " " + s.state().name().toLowerCase() + (s.detail() == null || s.detail().isBlank() ? "" : " - " + s.detail())), false);
         return 1;
     }
 
     private static int config(net.minecraft.commands.CommandSourceStack src) {
         String[] lines = {
-                "backend " + AutowalkConfig.backend + " (baritone installed: " + BaritoneLoader.available() + ")",
-                "autoeat " + onOff(AutowalkConfig.autoEat) + " at hunger " + AutowalkConfig.autoEatAt + "/20, autoboat " + onOff(AutowalkConfig.autoBoat)
-                        + " for water over " + AutowalkConfig.autoBoatMin + " blocks",
-                "cinematic " + onOff(AutowalkConfig.cinematic) + ", target " + AutowalkConfig.cinematicTarget.name().toLowerCase() + ", shot length " + AutowalkConfig.shotLength,
-                "fast " + onOff(AutowalkConfig.fast) + ", eta " + onOff(AutowalkConfig.eta) + ", debug " + onOff(AutowalkConfig.debug),
-                "mousecancel " + AutowalkConfig.mouseCancelPx + " px, homes " + HomeBook.homes().size()};
+                "Pathfinder: " + (BaritoneLoader.available() && AutowalkConfig.backend != AutowalkConfig.Backend.OWN ? "Baritone" : "built-in")
+                        + (BaritoneLoader.available() ? "" : " (Baritone is not installed)"),
+                "Auto-eat " + onOff(AutowalkConfig.autoEat) + " (at hunger " + AutowalkConfig.autoEatAt + " of 20), auto-boat " + onOff(AutowalkConfig.autoBoat)
+                        + " (water over " + AutowalkConfig.autoBoatMin + " blocks)",
+                "Movie camera " + onOff(AutowalkConfig.cinematic) + " (films " + (AutowalkConfig.cinematicTarget == AutowalkConfig.CinematicTarget.NEARBY ? "you and animals" : "just you")
+                        + ", " + (AutowalkConfig.shotLength < 1.25 ? "short" : AutowalkConfig.shotLength < 1.85 ? "normal" : AutowalkConfig.shotLength < 2.6 ? "long" : "very long") + " shots)",
+                "Fast mode " + onOff(AutowalkConfig.fast) + ", arrival time " + onOff(AutowalkConfig.eta) + ", debug chat " + onOff(AutowalkConfig.debug),
+                "Mouse stops walk: " + (AutowalkConfig.mouseCancelPx <= 0 ? "never" : "after " + AutowalkConfig.mouseCancelPx + " px of movement") + ", saved places: " + HomeBook.homes().size()};
         for (String l : lines) src.sendSuccess(() -> Msg.line(l), false);
         return 1;
     }
