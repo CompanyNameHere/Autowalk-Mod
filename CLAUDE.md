@@ -8,8 +8,24 @@ Goal: pick a destination (Xaero's World Map, or chat) and the player autowalks t
   Code: `backend/BaritoneSession` (+ `BaritoneLoader` isolates every Baritone class reference; `BaritoneSettingsCommand`).
 - Our own planner (`core/`, `backend/OwnSession`) stays as the fallback when Baritone is absent, and as a benchmark: `BACKEND=own ./verify.sh client`.
 - Same harness for both: 26/26 on the real client with either. Baritone is similar or faster (marathon 4396 vs ~5200-5700 ticks, cave 412 vs 461, fails no-path scenarios sooner).
-- Jars live in `libs/` (gitignored, see `libs/README.md`). Dev runs stage the **unoptimized** jar into `run/*/mods` (the `standalone` jar is obfuscated and hides `baritone.api`; the `api` jar is compile-only).
-  OPEN QUESTION for shipping: which Baritone jar players must install so `baritone.api` is visible (we only verified the unoptimized one).
+- Jars live in `libs/` (gitignored, see `libs/README.md`).
+- **Players install `baritone-api-neoforge-1.11.3.jar`** (answered 2026-10-22). It is the FULL Baritone (not compile-only) with everything outside `baritone.api` ProGuard-obfuscated;
+  Baritone's SETUP.md: "if another one of your mods has a Baritone integration, you want the api jar"; it is also the most downloaded NeoForge 1.11.3 asset (api 2265, standalone 1216, unoptimized 552).
+  `standalone` obfuscates `baritone.api` too (no `BaritoneAPI` class): `BaritoneLoader.available()` checks the API class, not just the mod id, so the mod falls back to its own planner and
+  says "Wrong Baritone jar (standalone): install baritone-api-neoforge-1.11.3.jar" (notice + Advanced tab + log). Without that check the first Baritone call threw NoClassDefFoundError.
+  `unoptimized` also works (readable stack traces) but is not meant for players. Dev runs stage the **api** jar by default: `-Pautowalk.baritoneJar=api|unoptimized|standalone|none` (`BARITONE_JAR=` in verify.sh).
+  Not bundled (jar-in-jar would be legal under LGPL-3.0 with notices + source offer, but it forces Baritone on every player, clashes with a Baritone they install themselves, and the mod works without it).
+- What the api jar's obfuscation broke, and the fixes: (1) `BaritoneSession` reflection on LookBehavior's private `target`/`rotation` (both are named `a` there): now found by TYPE (the instance
+  field whose type holds a `Rotation` field), logged as "Baritone look target: baritone.f.a". (2) `BaritoneWaterFallMixin` targets readable names: a second mixin `BaritoneApiWaterFallMixin` targets the
+  api jar's names (`MovementDescend` = `baritone.dd`, 1.11.3 only; the rule itself is in `compat/BaritoneWaterFall`, logged once as "Baritone water-fall rule active (api|named jar)").
+  It REDIRECTS the call in `cost` instead of injecting at the fall method's RETURN: ProGuard reuses the `below` argument's local slot for an int, the callback's reload of the arguments failed
+  verification and Baritone's path thread died with a VerifyError (CALC_STARTED, nothing ever moved, 0/27). Lesson: inject into obfuscated code only where no locals are read.
+  `compat/CompatMixinPlugin` applies that mixin only when Baritone is 1.11.3 with `baritone/api/BaritoneAPI.class` and `baritone/dd.class` in its jar (in the standalone jar `baritone.dd`
+  is an unrelated interface: InvalidMixinException in the log).
+- Evidence (dev client, only that Baritone jar in mods): api 27/27 (marathon 4676 ticks); unoptimized as before; standalone 2/2 on the built-in planner, no exception.
+  Feature scenario `waterfall_cliff` (13-block cliff over a 3-deep pool, stairs round the side; `AUTOWALK_ONLY=waterfall_cliff ./gradlew runClientSelfTest -Pautowalk.featuretest=true`):
+  rule on = arrived with longest fall 2.7 on both api and unoptimized jars; `-Pautowalk.waterfall=false` = 12-block fall, red, on both. NOT yet run: a true production
+  client (Prism instance "Autowalk prodtest" holds the built jar + api jar, `-Dautowalk.joincmd` walks on join; blocked on the Microsoft sign-in in Prism).
 - `/autowalk setting search|get|set|reset <name> [value]` exposes all 249 Baritone settings live (tab-complete); `/autowalk backend [auto|baritone|own]`; `/autowalk lookahead <n>`; `/autowalk follow on|off`; `/autowalk debug`.
 - Follow camera (optional, off by default): looks `lookAheadNodes` (default 8) path steps ahead, read from Baritone's current path (own planner: its heading).
 

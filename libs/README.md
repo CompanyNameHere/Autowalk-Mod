@@ -3,15 +3,18 @@
 Official release: https://github.com/cabaletta/baritone/releases/tag/v1.11.3 (Minecraft 1.21 / 1.21.1, NeoForge). LGPL-3.0.
 Verify each file against the release's `checksums.txt` (SHA-1).
 
-| File | Use | SHA-1 |
-|---|---|---|
-| `baritone-api-neoforge-1.11.3.jar` | compile against the API | a87b33eb5a110888fd8b5cea51eacfac61ccd32b |
-| `baritone-unoptimized-neoforge-1.11.3.jar` | loaded as a mod in dev runs (API + implementation, not obfuscated) | bbeb1e97b4301b67cf0ec01e5e8be62c97c56adc |
+| File | What it is | Use here | SHA-1 |
+|---|---|---|---|
+| `baritone-api-neoforge-1.11.3.jar` | full Baritone, obfuscated EXCEPT `baritone.api` (Baritone: "if another one of your mods has a Baritone integration, you want the api jar") | **what players install**; compile against it; staged into dev runs by default | a87b33eb5a110888fd8b5cea51eacfac61ccd32b |
+| `baritone-unoptimized-neoforge-1.11.3.jar` | full Baritone, nothing obfuscated | compile-only for `BaritoneWaterFallMixin`; `-Pautowalk.baritoneJar=unoptimized` for readable stack traces | bbeb1e97b4301b67cf0ec01e5e8be62c97c56adc |
+| `baritone-standalone-neoforge-1.11.3.jar` | everything obfuscated, `baritone.api` included (no `BaritoneAPI` class) | optional, only to test that the mod falls back to its own planner and says which jar to install (`-Pautowalk.baritoneJar=standalone`) | 7a471ff3896f67509fb2cf60ed0771a659d9c83f |
 
-`baritone-standalone-*` is ProGuard-obfuscated and does NOT expose `baritone.api` at runtime, so it cannot be used by API consumers.
+Which Baritone jar the dev clients install: `-Pautowalk.baritoneJar=api|unoptimized|standalone|none` (`BARITONE_JAR=` for `verify.sh`), default `api`.
+The api jar's obfuscated names that the mod relies on (1.11.3 only, the build is deterministic) are listed in `compat/BaritoneWaterFall`.
 ```
 cd libs && B=https://github.com/cabaletta/baritone/releases/download/v1.11.3
-curl -LO $B/checksums.txt $B/baritone-api-neoforge-1.11.3.jar $B/baritone-unoptimized-neoforge-1.11.3.jar
+curl -LO $B/checksums.txt -LO $B/baritone-api-neoforge-1.11.3.jar -LO $B/baritone-unoptimized-neoforge-1.11.3.jar
+curl -LO $B/baritone-standalone-neoforge-1.11.3.jar   # optional
 shasum -a 1 baritone-*.jar   # compare with checksums.txt
 ```
 

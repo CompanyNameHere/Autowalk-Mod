@@ -516,7 +516,8 @@ public final class AutowalkScreen extends Screen {
     }
 
     private List<Component> advancedNotes() {
-        return List.of(Component.literal("Baritone is " + (BaritoneLoader.available() ? "installed" : "not installed")),
+        return List.of(Component.literal(BaritoneLoader.available() ? "Baritone is installed" : BaritoneLoader.wrongJar()
+                        ? "This Baritone jar can't be used by mods: install " + BaritoneLoader.API_JAR : "Baritone is not installed"),
                 Component.literal("Everything here is also a command: type /autowalk"));
     }
 

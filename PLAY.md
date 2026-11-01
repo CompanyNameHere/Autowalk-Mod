@@ -35,3 +35,11 @@ Anything that feels wrong: too slow/fast, camera shots you dislike (name the sho
 ## Homes and the GUI
 Press **H** (or `/autowalk gui`) for the homes screen. Save where you stand, double-click a home to walk there.
 Commands: `/autowalk home set <name> [x z [y]]`, `home go <name>`, `home list`, `home rename <a> <b>`, `home remove <name>`, `status`, `config`.
+
+## Installing it in your own game (NeoForge 1.21.1)
+Put two jars in the instance's `mods` folder:
+* `autowalk-<version>.jar` (this mod: `./gradlew build` -> `build/libs/`)
+* **`baritone-api-neoforge-1.11.3.jar`** from https://github.com/cabaletta/baritone/releases/tag/v1.11.3 (optional but recommended: it does the path-finding).
+  Take the **api** jar: it is the full Baritone, made for mods that use it. The `standalone` jar hides Baritone from other mods, so Autowalk falls back
+  to its own simpler pathfinder and says "Wrong Baritone jar (standalone)". The `unoptimized` jar also works but is meant for bug reports.
+Without Baritone Autowalk still walks, with its built-in pathfinder. The Advanced tab (key H) shows whether Baritone was found.

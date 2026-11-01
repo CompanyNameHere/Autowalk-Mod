@@ -39,7 +39,7 @@ neoForge {
             jvmArguments.add '-XX:TieredStopAtLevel=1'
             systemProperty 'autowalk.selftest', 'true'
             systemProperty 'autowalk.mousecancel', '0'   // a hand resting on the mouse must not abort a test
-            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'paths', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall', 'parkour.simshortcuts', 'parkour.humanturn', 'mousesteer'].each { k ->
+            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'paths', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall', 'parkour.simshortcuts', 'parkour.humanturn', 'mousesteer', 'waterfall'].each { k ->
                 if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
             }
             systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
@@ -96,9 +96,8 @@ configurations {
 }
 
 dependencies {
-    // Baritone: the path-finding/walking backend. Compile against its API only; the standalone jar is loaded as a
-    // mod in dev runs (staged into run/*/mods, like a player would). Needs the *unoptimized* jar: the standalone one is
-    // ProGuard-obfuscated and does not expose baritone.api at runtime.
+    // Baritone: the path-finding/walking backend. Compile against its API; the api jar (the one players install: full Baritone,
+    // obfuscated except baritone.api) is loaded as a mod in dev runs (staged into run/*/mods, see stageBaritone).
     compileOnly files('libs/baritone-api-neoforge-1.11.3.jar')
     // Baritone internals for one optional mixin (BaritoneWaterFallMixin: no deep falls into water); the same jar the dev runs load.
     compileOnly files('libs/baritone-unoptimized-neoforge-1.11.3.jar')
@@ -167,13 +166,15 @@ tasks.register('prepareWorldTest') { doLast { prepareClientDir('worldtest') } }
 tasks.matching { it.name == 'runClientSelfTest' }.configureEach { dependsOn 'prepareSelfTest' }
 tasks.matching { it.name == 'runClientWorldTest' }.configureEach { dependsOn 'prepareWorldTest' }
 
-// Baritone is installed into each dev client's mods folder exactly as a player would install it.
+// Baritone is installed into each dev client's mods folder exactly as a player would install it: the api jar.
+// -Pautowalk.baritoneJar=unoptimized (readable stack traces), standalone (obfuscated API: must fall back to our planner), or none.
+def baritoneJar = project.findProperty('autowalk.baritoneJar') ?: 'api'
 def stageBaritone = { String name ->
-    copy {
-        from 'libs/baritone-unoptimized-neoforge-1.11.3.jar'
+    ['api', 'unoptimized', 'standalone'].each { v -> delete "run/${name}/mods/baritone-${v}-neoforge-1.11.3.jar" } // only one Baritone
+    if (baritoneJar != 'none') copy {
+        from "libs/baritone-${baritoneJar}-neoforge-1.11.3.jar"
         into "run/${name}/mods"
     }
-    delete "run/${name}/mods/baritone-standalone-neoforge-1.11.3.jar" // obfuscated: has no usable API
 }
 tasks.register('stageBaritone') {
     doLast { ['client', 'selftest', 'worldtest', 'play'].each { stageBaritone(it) } }

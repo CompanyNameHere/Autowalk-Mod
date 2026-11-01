@@ -12,8 +12,38 @@ public final class BaritoneLoader {
 
     private BaritoneLoader() {}
 
+    /** The jar players should install: Baritone's own name for "other mods may use it" (only the internals are obfuscated). */
+    public static final String API_JAR = "baritone-api-neoforge-1.11.3.jar";
+
+    private static Boolean usable;
+
+    /** Baritone is installed AND its API can be used. */
     public static boolean available() {
+        if (usable == null) usable = installed() && apiVisible();
+        return usable;
+    }
+
+    /** Baritone is loaded at all (any of its jars). */
+    public static boolean installed() {
         return ModList.get().isLoaded(MOD_ID);
+    }
+
+    /**
+     * Installed but unusable: the "standalone" jar (the one Baritone's own instructions point most players to) obfuscates
+     * {@code baritone.api} too, so no other mod can call it. Touching {@link BaritoneSession} then would throw NoClassDefFoundError.
+     */
+    public static boolean wrongJar() {
+        return installed() && !available();
+    }
+
+    private static boolean apiVisible() {
+        try {
+            Class.forName("baritone.api.BaritoneAPI", false, BaritoneLoader.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            org.slf4j.LoggerFactory.getLogger("autowalk").warn("Baritone is installed but its API is not visible (standalone jar?): install {}", API_JAR);
+            return false;
+        }
     }
 
     /** The /autowalk setting ... subcommand. Only call when {@link #available()}. */

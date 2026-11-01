@@ -788,7 +788,7 @@ public final class ClientSelfTest {
     // --- auto-eat + auto-boat on a real client (TravelChecks): two simulated crossings, both starting hungry with a boat ---
     //   lake_from_shore: an 80x161 lake, 3 deep, starting on the bank (Baritone swims it rather than walk round).
     //   sea_from_water:  a 220-block sea, 7 deep, walled in, starting while already swimming; the far shore is beyond render distance.
-    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "guard_skeleton_bare", "pit_dig", "lake_from_shore", "sea_from_water"};
+    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "guard_skeleton_bare", "pit_dig", "lake_from_shore", "sea_from_water", "waterfall_cliff"};
     // bed_night: flat land at night with a bed in the pack and auto-bed on: it must sleep to morning, take the bed along and arrive.
     private static int bedSleepTicks, bedMaxBlocks;
     private static long bedStartDay;
@@ -829,6 +829,10 @@ public final class ClientSelfTest {
         }
         if (name.equals("shield_speed")) {
             shieldStep(mc, t);
+            return;
+        }
+        if (name.equals("waterfall_cliff")) {
+            cliffStep(mc, t);
             return;
         }
         if (name.startsWith("mobs_")) {
@@ -950,6 +954,64 @@ public final class ClientSelfTest {
         travelIdx++;
         phaseTicks = 0;
         server_reset(mc);
+        if (travelIdx >= TRAVEL.length) {
+            failures += travelFailures;
+            finish();
+        }
+    }
+
+    // waterfall_cliff: a plateau 12 blocks up with a 3-deep pool right below its edge, toward the goal, and a staircase down its side. Straight
+    // over the edge is shortest and Baritone takes any fall into water; the water-fall rule (compat/BaritoneWaterFall, one mixin per Baritone
+    // jar) makes it take the stairs. Pass = arrived and never fell more than 6 blocks. -Pautowalk.waterfall=false switches the rule off (red).
+    private static final int CLIFF_Z = -400;
+    private static float cliffMaxFall;
+
+    private static void cliffStep(Minecraft mc, int t) {
+        MinecraftServer server = mc.getSingleplayerServer();
+        var p = mc.player;
+        int goalX = 70;
+        if (t == 1) {
+            server.execute(() -> {
+                ServerLevel level = server.overworld();
+                server.setDifficulty(Difficulty.PEACEFUL, true);
+                var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+                var water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
+                for (int x = 0; x <= 30; x++) // the plateau: top block y -49, 12 above the ground (-61)
+                    for (int z = -20; z <= 23; z++)
+                        for (int y = -60; y <= -49; y++) level.setBlock(new BlockPos(x, y, CLIFF_Z + z), stone, 2 | 16);
+                for (int x = 31; x <= 44; x++) // the pool below the east edge, 3 deep, surface level with the ground
+                    for (int z = -20; z <= 18; z++)
+                        for (int y = -63; y <= -61; y++) level.setBlock(new BlockPos(x, y, CLIFF_Z + z), water, 2 | 16);
+                for (int x = 31; x <= 41; x++) // the stairs down the south-east corner, one block a step
+                    for (int z = 21; z <= 23; z++)
+                        for (int y = -60; y <= -50 - (x - 31); y++) level.setBlock(new BlockPos(x, y, CLIFF_Z + z), stone, 2 | 16);
+                ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                sp.teleportTo(level, 5.5, -48, CLIFF_Z + 0.5, -90f, 0f);
+                sp.setDeltaMovement(0, 0, 0);
+                sp.setHealth(sp.getMaxHealth());
+            });
+        }
+        if (t < 80) return;
+        if (t == 80) {
+            cliffMaxFall = 0;
+            AutowalkClient.start(Pos.anyY(goalX, CLIFF_Z), 1);
+            return;
+        }
+        cliffMaxFall = Math.max(cliffMaxFall, p.fallDistance);
+        var s = AutowalkClient.session();
+        boolean over = s == null || s.state() != WalkSession.State.RUNNING || t > 80 + 3000;
+        if (!over) return;
+        String state = s == null ? "CANCELLED" : s.state().name();
+        AutowalkClient.stop();
+        boolean arrived = state.equals("ARRIVED") && Math.hypot(p.getX() - goalX, p.getZ() - CLIFF_Z) < 4;
+        boolean ok = arrived && cliffMaxFall <= 6;
+        String why = String.format(Locale.ROOT, "state %s at %.1f,%.1f, longest fall %.1f blocks (water-fall rule: %s)", state, p.getX(), p.getZ(),
+                cliffMaxFall, dev.joost.autowalk.compat.BaritoneWaterFall.hooked());
+        System.out.println("[autowalk-travel] waterfall_cliff: " + (ok ? "ok" : "FAILED") + " - " + why);
+        VerifyReport.append(LAYER, VerifyReport.json(LAYER, "waterfall_cliff", ok, state, t - 80, p.getX(), p.getY(), p.getZ(), 0, 0, 0, 0, ok ? "" : why));
+        travelFailures += ok ? 0 : 1;
+        travelIdx++;
+        phaseTicks = 0;
         if (travelIdx >= TRAVEL.length) {
             failures += travelFailures;
             finish();
