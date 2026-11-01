@@ -644,3 +644,26 @@ was re-expressed as keys relative to a view looking 8 steps on and dithered: str
   29209-30060 ticks), no shield 2/3 (41.7/53.3 damage; night19 died at x=3439 to a zombie pack + skeleton, 1200 blocks after the last own jump). Without parkour
   (night16-18) 6/6, 15-39 damage, 28141-30418 ticks. Own jumps 0-14 per run, all landed, 0 missed; one 1-heart fall hit came from a Baritone drop just before an own jump.
   No death or hit traced to a jump, but no survival gain either (and a bit more damage), so it stays OFF by default.
+
+## Defaults and menu pass (2026-11-01, user's choices)
+- Movie camera ON by default (off in test runs: `autowalk.verifyDir` set), filming "Me + animals", shot length Long (2.2). Saved files without `defaults=2`
+  take these three new defaults and keep everything else (`AutowalkConfig.RESET_AT_2`).
+- Look ahead is not a setting any more (no GUI control, no `/autowalk follow|lookahead`): the follow view is always on; `-Dautowalk.follow/lookahead` stay for tests.
+- Travel tab: 8 basics (fast, parkour, auto-eat, auto-boat, auto-bed, auto-armor, fight back, arrival time) + "More options..." (eat when, boat length, save food,
+  hunt, avoid monsters, shield, keys/mouse stop). Screenshot `screen_travel_more.png` in the homes test.
+- Animal shots very rare: `FIXED_NEAR_MOB` weight 10 -> 1, cutaways to animals every ~240 s on average (were ~20 s).
+- HEAD_CAM is the player's own first-person view: vanilla FIRST_PERSON camera type while it is on screen, the pose is not applied (rigid to the head, no
+  sway), the arm is drawn, all HUD layers hidden (crosshair, hotbar, chat, readout), the player's own FOV.
+- Steady follow view: yaw deadband 3.5 deg / pitch 3, no settled micro-twitches, steering point up to 9 blocks ahead eased 0.15/tick, wrist arc 2%.
+  300-block A/B (seed 147322246): yaw reversals 46->31 / 63->53 per min, pitch 38->13 / 44->29, ~5% slower walks. `-Dautowalk.view.rigid=false` = before.
+- **Guarding the arrival spot** (`client/ArrivalGuard`): after ARRIVED, until any input, monsters within 12 blocks are fought (`AutoFight.guarding`: packs and
+  shooters are no reason to hold back, no hunting) and blocked (`AutoShield`, raises readily: a standing guard is "vulnerable"); a creeper closer than 5 is backed away
+  from. After 2 quiet seconds: more than 3 blocks off = a path-finder walk back (`AutowalkClient.returnTo`, no new note/ETA, up to 5 times), less = stepped straight
+  onto the spot (within 0.4). The movie camera leaves the orbit for ordinary shots while there is a threat (`CinematicCamera.resumeFilming`, `ShotDirector.unhold`)
+  and goes back to the orbit when calm and on the spot. Test `AUTOWALK_ONLY=guard_arrival ./gradlew runClientSelfTest -Pautowalk.featuretest=true` (2 zombies + a
+  4-block shove; 2/2 all ok, back on the spot ~240 ticks after they came, 2-4 damage). Not tested: skeletons/creepers at the spot.
+  Shooters near the spot (skeletons, pillagers, witches, trident drowned; not blazes/ghasts/guardians: `AutoFight.chaseable`) are run at and hit: a guard that
+  stood behind its shield was shot dead by one skeleton 6-11 blocks off (11 raises). `guard_skeleton` scenario: 2/2, killed in 12-22 s, 5-15 damage (chestplate only).
+- **Standing still while Baritone "has a path"** (`BaritoneSession`, 30 s within 2 blocks while pathing) = trapped -> swim to a bank / detour. Seen in a swamp after
+  a boat trip: 25 re-plans in 2 minutes without moving; the older trap rule needs 48 blocks of progress in the CURRENT session, and every boat trip starts a new one.
+- `-Pautowalk.joincmd` runs once per game (a respawn re-ran a kit's `clear`); the play launch respawns only a world that opens with the player already dead.

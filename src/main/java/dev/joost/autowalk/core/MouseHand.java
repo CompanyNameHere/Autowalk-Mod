@@ -13,9 +13,16 @@ public final class MouseHand {
     private final Random rng;
     private double carryX, carryY, arc;
     private int sweepSign;
+    private final double arcSize;
 
     public MouseHand(long seed) {
+        this(seed, 0.10);
+    }
+
+    /** {@code arcSize}: the widest wrist arc, as a share of the sweep (0.04 = up to 2% either way; 0.10 read as sway). */
+    public MouseHand(long seed, double arcSize) {
         rng = new Random(seed);
+        this.arcSize = arcSize;
     }
 
     /** Degrees of view per mouse count for a sensitivity option value (0..1), exactly as vanilla's mouse handler computes it. */
@@ -31,7 +38,7 @@ public final class MouseHand {
     public int[] counts(double dYaw, double dPitch, double degPerCount) {
         double fx = dYaw / degPerCount + carryX;
         int sign = fx > 0.5 ? 1 : fx < -0.5 ? -1 : 0;
-        if (sign != 0 && sign != sweepSign) arc = (rng.nextDouble() - 0.5) * 0.10; // a new sweep: its own slight wrist arc (up to 5%)
+        if (sign != 0 && sign != sweepSign) arc = (rng.nextDouble() - 0.5) * arcSize; // a new sweep: its own slight wrist arc
         if (sign != 0) sweepSign = sign;
         double fy = dPitch / degPerCount + carryY + Math.abs(fx - carryX) * arc;
         int x = (int) Math.round(fx), y = (int) Math.round(fy);

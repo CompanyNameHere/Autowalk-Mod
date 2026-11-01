@@ -19,7 +19,7 @@ public enum ShotType {
     /** A far, elevated, wide landscape shot with the walker small in it. */
     FIXED_VISTA(9, true),
     /** Planted just behind a friendly creature, so it sits in the foreground while the walker passes in the distance. */
-    FIXED_NEAR_MOB(10, true),
+    FIXED_NEAR_MOB(1, true),
     /**
      * Ozu's "tatami shot": about 90 cm off the ground, level, locked off (it never pans), a normal lens, ordered and
      * symmetrical. The walker simply crosses the still frame.
@@ -143,7 +143,7 @@ public enum ShotType {
 
     /** How much handheld sway the shot gets (1 = a planted operator's wander; following shots move on their own). */
     public double sway() {
-        if (this == LEG_TRACK || this == FIXED_TATAMI) return 0.0; // bolted to the walker / locked off: no wander at all
+        if (this == LEG_TRACK || this == FIXED_TATAMI || this == HEAD_CAM) return 0.0; // bolted to the walker / locked off: no wander at all
         if (this == FIXED_AXIS) return 0.15;
         if (this == OVER_SHOULDER) return 0.2;
         return fixed ? 1.0 : close() ? 0.5 : 0.35;

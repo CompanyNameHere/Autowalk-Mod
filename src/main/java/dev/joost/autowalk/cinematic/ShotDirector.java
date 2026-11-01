@@ -99,6 +99,11 @@ public final class ShotDirector {
 
     private boolean holdShot;
 
+    /** Undo {@link #hold}: shots change by themselves again. */
+    public void unhold() {
+        holdShot = false;
+    }
+
     public void requestCut(ShotType specific) {
         forced = specific;
         forceCut = true;

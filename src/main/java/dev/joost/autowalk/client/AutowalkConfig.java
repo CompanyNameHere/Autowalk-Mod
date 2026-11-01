@@ -7,8 +7,8 @@ public final class AutowalkConfig {
     private AutowalkConfig() {}
 
     /**
-     * View follow: the view glides along the route like a person looking where they walk. {@code /autowalk follow on|off},
-     * or -Dautowalk.follow=false.
+     * View follow: the view glides along the route like a person looking where they walk. Always on for players (not a setting:
+     * a walker staring one way while it walks reads as a bot); -Dautowalk.follow=false only for test A/Bs.
      */
     public static volatile boolean follow = Boolean.parseBoolean(System.getProperty("autowalk.follow", "true"));
 
@@ -51,22 +51,22 @@ public final class AutowalkConfig {
 
     /**
      * Follow-view only: how many path steps ahead of the player the camera looks, so it swings into a turn a moment
-     * before the body does, like a person who looks where they are going. {@code /autowalk lookahead <n>}.
+     * before the body does, like a person who looks where they are going. Fixed (not a setting); -Dautowalk.lookahead=N for tests.
      */
     public static volatile int lookAheadNodes = Integer.getInteger("autowalk.lookahead", 8);
 
     /**
      * Cinematic mode: while a walk is under way the camera cuts between GTA-style shots instead of showing the player's
-     * view. {@code /autowalk cinematic [on|off]}, or -Dautowalk.cinematic=true.
+     * view. On by default (off in test runs). {@code /autowalk cinematic [on|off]}, or -Dautowalk.cinematic=true|false.
      */
-    public static volatile boolean cinematic = Boolean.getBoolean("autowalk.cinematic");
+    public static volatile boolean cinematic = System.getProperty("autowalk.cinematic") != null ? Boolean.getBoolean("autowalk.cinematic") : !testRun();
 
     /** What the cinematic camera films: just the player, or the player with cutaways to nearby creatures. */
     public enum CinematicTarget { PLAYER, NEARBY }
 
     /** {@code /autowalk cinematic target player|nearby}, or -Dautowalk.cinematic.target=... */
     public static volatile CinematicTarget cinematicTarget =
-            CinematicTarget.valueOf(System.getProperty("autowalk.cinematic.target", "player").toUpperCase());
+            CinematicTarget.valueOf(System.getProperty("autowalk.cinematic.target", "nearby").toUpperCase());
 
     /** The small ETA pill in the corner while walking. {@code /autowalk eta [on|off]}, or -Dautowalk.noeta=true. */
     public static volatile boolean eta = !Boolean.getBoolean("autowalk.noeta");
@@ -91,8 +91,8 @@ public final class AutowalkConfig {
         java.util.Collections.addAll(ignoredMobs, DEFAULT_IGNORED);
     }
 
-    /** How long cinematic shots are held, as a multiple of the base length. Longer than the base by default. */
-    public static volatile double shotLength = applyLength(1.5);
+    /** How long cinematic shots are held, as a multiple of the base length. "Long" (2.2) by default. */
+    public static volatile double shotLength = applyLength(2.2);
 
     public static double applyLength(double v) {
         dev.joost.autowalk.cinematic.ShotDirector.lengthScale = v;
@@ -120,9 +120,13 @@ public final class AutowalkConfig {
 
     // ---- saved between game sessions (config/autowalk.properties). Test runs never read or write it. ----
 
-    private static final String[] KEYS = {"follow", "autoeat", "autoeat.at", "autoboat", "autobed", "avoid", "fightback", "autoarmor", "autoboat.min", "eta", "cinematic",
-            "cinematic.target", "lookahead", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "ignoredmobs", "shotlength", "shots", "backend", "debug"};
+    private static final String[] KEYS = {"autoeat", "autoeat.at", "autoboat", "autobed", "avoid", "fightback", "autoarmor", "autoboat.min", "eta", "cinematic",
+            "cinematic.target", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "ignoredmobs", "shotlength", "shots", "backend", "debug"};
     private static boolean loaded;
+    /** Bumped when defaults change on purpose: a file from before keeps the player's other settings but takes the new defaults of {@link #RESET_AT_2}. */
+    private static final String DEFAULTS = "2";
+    /** Movie camera on, filming animals too, long shots (2026-11-01): files from before had the old defaults saved in them. */
+    private static final java.util.Set<String> RESET_AT_2 = java.util.Set.of("cinematic", "cinematic.target", "shotlength");
 
     private static java.nio.file.Path file() {
         return net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve("autowalk.properties");
@@ -148,6 +152,7 @@ public final class AutowalkConfig {
         for (String k : KEYS) {
             String v = props.getProperty(k);
             if (v == null || System.getProperty("autowalk." + k) != null) continue;
+            if (!DEFAULTS.equals(props.getProperty("defaults")) && RESET_AT_2.contains(k)) continue;
             try {
                 set(k, v.trim());
             } catch (RuntimeException e) {
@@ -158,7 +163,6 @@ public final class AutowalkConfig {
 
     private static void set(String k, String v) {
         switch (k) {
-            case "follow" -> follow = Boolean.parseBoolean(v);
             case "autoeat" -> autoEat = Boolean.parseBoolean(v);
             case "autoeat.at" -> autoEatAt = Math.max(0, Math.min(19, Integer.parseInt(v)));
             case "autoboat" -> autoBoat = Boolean.parseBoolean(v);
@@ -175,7 +179,6 @@ public final class AutowalkConfig {
             case "parkour" -> parkour = Boolean.parseBoolean(v);
             case "cinematic" -> cinematic = Boolean.parseBoolean(v);
             case "cinematic.target" -> cinematicTarget = CinematicTarget.valueOf(v.toUpperCase());
-            case "lookahead" -> lookAheadNodes = Math.max(1, Math.min(40, Integer.parseInt(v)));
             case "mousecancel" -> mouseCancelPx = Math.max(0, Integer.parseInt(v));
             case "keycancel" -> keyCancel = Boolean.parseBoolean(v);
             case "fast" -> fast = Boolean.parseBoolean(v);
@@ -198,7 +201,6 @@ public final class AutowalkConfig {
 
     private static String get(String k) {
         return switch (k) {
-            case "follow" -> String.valueOf(follow);
             case "autoeat" -> String.valueOf(autoEat);
             case "autoeat.at" -> String.valueOf(autoEatAt);
             case "autoboat" -> String.valueOf(autoBoat);
@@ -215,7 +217,6 @@ public final class AutowalkConfig {
             case "parkour" -> String.valueOf(parkour);
             case "cinematic" -> String.valueOf(cinematic);
             case "cinematic.target" -> cinematicTarget.name().toLowerCase();
-            case "lookahead" -> String.valueOf(lookAheadNodes);
             case "mousecancel" -> String.valueOf(mouseCancelPx);
             case "keycancel" -> String.valueOf(keyCancel);
             case "fast" -> String.valueOf(fast);
@@ -239,6 +240,7 @@ public final class AutowalkConfig {
         if (testRun()) return;
         var props = new java.util.Properties();
         for (String k : KEYS) props.setProperty(k, get(k));
+        props.setProperty("defaults", DEFAULTS);
         try {
             java.nio.file.Files.createDirectories(file().getParent());
             try (var out = java.nio.file.Files.newBufferedWriter(file())) {

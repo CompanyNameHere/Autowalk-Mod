@@ -9,17 +9,17 @@ import java.util.Locale;
 public final class JitterMeter {
     /** Ticks by why mouse steering was or was not used: off, no point, not forward, the path-finder elsewhere, view off, steered. */
     private final long[] steer = new long[6];
-    private long walking, strafing, flips, reversals;
-    private int lastSide, sinceSide = 999, lastTurn;
-    private float lastYaw = Float.NaN;
+    private long walking, strafing, flips, reversals, pitchReversals, turning;
+    private int lastSide, sinceSide = 999, lastTurn, lastNod;
+    private float lastYaw = Float.NaN, lastPitch = Float.NaN;
 
     private final double[] rx = new double[21], rz = new double[21];
     private int filled, head, lastBend;
     private double latSq;
     private long latN, bendFlips;
 
-    /** One tick: the keys pressed ({forward, left} each -1/0/1), the view's yaw and where the body is. */
-    public void tick(int forward, int left, float yaw, double x, double z) {
+    /** One tick: the keys pressed ({forward, left} each -1/0/1), the view's yaw and pitch and where the body is. */
+    public void tick(int forward, int left, float yaw, float pitch, double x, double z) {
         rx[head] = x;
         rz[head] = z;
         head = (head + 1) % rx.length;
@@ -46,8 +46,16 @@ public final class JitterMeter {
             int turn = d > 0.3f ? 1 : d < -0.3f ? -1 : 0;
             if (turn != 0 && lastTurn != 0 && turn != lastTurn) reversals++;
             if (turn != 0) lastTurn = turn;
+            if (turn != 0) turning++;
+        }
+        if (!Float.isNaN(lastPitch)) {
+            float d = pitch - lastPitch;
+            int nod = d > 0.3f ? 1 : d < -0.3f ? -1 : 0;
+            if (nod != 0 && lastNod != 0 && nod != lastNod) pitchReversals++;
+            if (nod != 0) lastNod = nod;
         }
         lastYaw = yaw;
+        lastPitch = pitch;
         if (forward == 0 && left == 0) return;
         walking++;
         sinceSide++;
@@ -66,19 +74,20 @@ public final class JitterMeter {
     public String summary() {
         double min = walking / 1200.0;
         return String.format(Locale.ROOT, "body wobble %.1f cm RMS, path bends left<->right %.0f/min; ", 100 * Math.sqrt(latSq / Math.max(1, latN)), bendFlips / Math.max(1e-9, min))
-                + String.format(Locale.ROOT, "walking %d ticks; strafe key down %.1f%%; A<->D swaps %.1f/min; view turn reversals %.1f/min",
-                walking, 100.0 * strafing / Math.max(1, walking), flips / Math.max(1e-9, min), reversals / Math.max(1e-9, min))
+                + String.format(Locale.ROOT, "walking %d ticks; strafe key down %.1f%%; A<->D swaps %.1f/min; view turn reversals %.1f/min, pitch reversals %.1f/min, view turning %.0f%% of ticks",
+                walking, 100.0 * strafing / Math.max(1, walking), flips / Math.max(1e-9, min), reversals / Math.max(1e-9, min),
+                pitchReversals / Math.max(1e-9, min), 100.0 * turning / Math.max(1, walking))
                 + "; steering off/nopoint/notfwd/elsewhere/viewoff/steered " + java.util.Arrays.toString(steer);
     }
 
     public void reset() {
-        walking = strafing = flips = reversals = 0;
+        walking = strafing = flips = reversals = pitchReversals = turning = 0;
         filled = head = lastBend = 0;
         latSq = 0;
         latN = bendFlips = 0;
         java.util.Arrays.fill(steer, 0);
-        lastSide = lastTurn = 0;
+        lastSide = lastTurn = lastNod = 0;
         sinceSide = 999;
-        lastYaw = Float.NaN;
+        lastYaw = lastPitch = Float.NaN;
     }
 }

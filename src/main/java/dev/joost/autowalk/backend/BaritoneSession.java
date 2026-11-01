@@ -253,6 +253,11 @@ final class BaritoneSession implements WalkSession {
     }
 
     private int lastWetTick = -100000;
+    private double stillX = Double.NaN, stillZ = Double.NaN;
+    private int stillTick;
+    /** Not getting this far (blocks) from one spot in {@link #STILL_TICKS} while pathing = stuck. */
+    private static final double STILL_RADIUS = 2;
+    private static final int STILL_TICKS = 600;
     private boolean detourAfterSwim, trapDigUsed;
 
     /** What Baritone is walking to right now: the detour point while detouring, otherwise the goal. */
@@ -438,6 +443,18 @@ final class BaritoneSession implements WalkSession {
             }
         }
         if (detour == null && swimTicks <= 0 && ticks - bestDistTick > 1200 && madeProgress()) trapped = true; // a minute without getting 4 blocks closer
+        // Standing still although Baritone says it has a path and is following it: stuck on something it thinks it can walk (seen in a
+        // swamp at the end of a boat trip, re-planned 25 times in 2 minutes without moving a block). madeProgress() never held there: the
+        // session was fresh from the boat. A "no path" spot is not this (it fails, it does not stand "pathing").
+        if (Double.isNaN(stillX) || Math.hypot(p.getX() - stillX, p.getZ() - stillZ) > STILL_RADIUS || !active || detour != null || swimTicks > 0) {
+            stillX = p.getX();
+            stillZ = p.getZ();
+            stillTick = ticks;
+        } else if (ticks - stillTick > STILL_TICKS) {
+            log("not moving although baritone has a path (" + (STILL_TICKS / 20) + " s)");
+            stillTick = ticks;
+            trapped = true;
+        }
         if (trapped) {
             trapCount = 0;
             bestDistTick = ticks;
@@ -799,7 +816,7 @@ final class BaritoneSession implements WalkSession {
             // eased like a person's intention (the point jumps when a longer straight line opens or closes; the view chased each jump and
             // reversed ~60 times a minute): a quarter of the way there each tick, at once after a gap or a big change
             float d = net.minecraft.util.Mth.wrapDegrees(raw - steerSmooth);
-            steerSmooth = Float.isNaN(steerSmooth) || p.tickCount - steerSmoothTick > 3 || Math.abs(d) > 45 ? raw : steerSmooth + d * 0.25f;
+            steerSmooth = Float.isNaN(steerSmooth) || p.tickCount - steerSmoothTick > 3 || Math.abs(d) > 45 ? raw : steerSmooth + d * (dev.joost.autowalk.client.AutowalkClient.RIGID_VIEW ? 0.15f : 0.25f);
             steerSmoothTick = p.tickCount;
             return steerCached = steerSmooth;
         }
@@ -844,7 +861,7 @@ final class BaritoneSession implements WalkSession {
     }
 
     /** How far along the route the steering point may be (blocks). */
-    private static final double STEER_AHEAD = 6;
+    private static final double STEER_AHEAD = dev.joost.autowalk.client.AutowalkClient.RIGID_VIEW ? 9 : 6;
 
     private static final boolean STEER_LOG = "1".equals(System.getenv("AUTOWALK_STEERLOG"));
 

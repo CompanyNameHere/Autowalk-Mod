@@ -31,8 +31,9 @@ import net.minecraft.network.chat.Component;
  * The Autowalk screen (default key H), in four tabs so nothing is cluttered:
  * <ul>
  *   <li><b>Places</b>: your saved places (double-click to walk there), save where you stand, or walk to typed coordinates.</li>
- *   <li><b>Travel</b>: auto-eat, auto-boat, the ETA and when the mouse takes over.</li>
- *   <li><b>Camera</b>: look where you're going, and the movie camera.</li>
+ *   <li><b>Travel</b>: the basics (fast mode, parkour, eat, boat, bed, armor, fight back, arrival time), and under "More options" the
+ *       fine print (when to eat, boat length, food saving, hunting, monsters, shield, what takes control back).</li>
+ *   <li><b>Camera</b>: the movie camera and the route line.</li>
  *   <li><b>Advanced</b>: which pathfinder, debug chat.</li>
  * </ul>
  * Every control has an {@code /autowalk ...} command twin and calls the same code; settings are saved as they change.
@@ -69,6 +70,13 @@ public final class AutowalkScreen extends Screen {
 
     static void open() {
         Minecraft.getInstance().setScreen(new AutowalkScreen());
+    }
+
+    /** Test seam: show or hide Travel's "More options". */
+    public void showTravelMore(boolean on) {
+        travelMore = on;
+        rebuildWidgets();
+        tabBar.selectTab(1, false);
     }
 
     /** Test seam: switch tab (0 Places, 1 Travel, 2 Camera, 3 Advanced). */
@@ -262,7 +270,6 @@ public final class AutowalkScreen extends Screen {
     private static final Choice[] BOAT_MIN = {new Choice(30, "30 blocks"), new Choice(50, "50 blocks"), new Choice(80, "80 blocks"), new Choice(120, "120 blocks")};
     private static final Choice[] MOUSE = {new Choice(0, "Never"), new Choice(900, "Big moves"), new Choice(450, "Normal"), new Choice(220, "Small moves")};
     private static final Choice[] SHOT_LEN = {new Choice(10, "Short"), new Choice(15, "Normal"), new Choice(22, "Long"), new Choice(30, "Very long")};
-    private static final Choice[] LOOK = {new Choice(4, "Near"), new Choice(8, "Normal"), new Choice(14, "Far")};
 
     /** The preset closest to the current value (values set by command need not be one of the presets). */
     private static Choice nearest(Choice[] cs, int v) {
@@ -293,6 +300,11 @@ public final class AutowalkScreen extends Screen {
      * lines are appended as plain text rows.
      */
     private PanelTab gridTab(String title, java.util.function.Supplier<List<Component>> notes, AbstractWidget... cells) {
+        return gridTab(title, notes, () -> cells);
+    }
+
+    /** As above, with cells that may change (the grid is refilled on every layout: {@link #repositionElements()}). */
+    private PanelTab gridTab(String title, java.util.function.Supplier<List<Component>> notes, java.util.function.Supplier<AbstractWidget[]> cells) {
         GridList grid = new GridList(minecraft);
         PanelTab tab = new PanelTab(title, r -> {
             int panel = panelWidth(r), left = (width - panel) / 2;
@@ -300,7 +312,7 @@ public final class AutowalkScreen extends Screen {
             int top = r.top() + (tall ? 18 : 2);
             grid.updateSizeAndPosition(panel, Math.max(30, r.bottom() - top), top);
             grid.setX(left);
-            grid.fill(panel >= 300 ? 2 : 1, cells, notes.get());
+            grid.fill(panel >= 300 ? 2 : 1, cells.get(), notes.get());
         });
         tab.widgets.add(grid);
         return tab;
@@ -353,43 +365,58 @@ public final class AutowalkScreen extends Screen {
         @Override public List<? extends NarratableEntry> narratables() { return ws; }
     }
 
+    /** Travel's fine print is shown (remembered while the game runs). */
+    private static boolean travelMore;
+
     private PanelTab travelTab() {
-        return gridTab("Travel", this::travelNotes,
+        AbstractWidget[] basic = {
                 toggle(AutowalkConfig.fast, "Fast mode", "Sprint-jumps along straight stretches of the way, like a player in a hurry: up and down single steps too, and over ice, where it is fastest. Never in water, over bigger drops, next to lava or cactus, or just before a turn. Uses more food.",
                         v -> AutowalkConfig.fast = v),
-                toggle(AutowalkConfig.saveFood, "Save food", "Sprinting uses a lot of food, walking uses none. On a long trip with little food it walks, so there is food left to heal with, and only sprints to get away from monsters or once the food is enough for the rest of the way.",
-                        v -> AutowalkConfig.saveFood = v),
                 toggle(AutowalkConfig.parkour, "Parkour", "Jumps gaps whenever that is quicker than walking round, like a player in a hurry, but never a jump that would hurt. Turn it on for jumpy terrain or a parkour map; off by default.",
                         v -> AutowalkConfig.parkour = v),
-                toggle(AutowalkConfig.hunt, "Hunt for food", "When the food you carry runs low and no monster is near, it kills a cow, pig, sheep, chicken or rabbit close to the way and picks up the meat. Off by default: it never attacks animals unless you turn this on.",
-                        v -> AutowalkConfig.hunt = v),
                 toggle(AutowalkConfig.autoEat, "Auto-eat", "Eats safe food from your inventory when you get hungry while walking, and puts your hotbar back afterwards. Never eats rotten flesh, spider eyes, raw chicken, pufferfish or golden apples.",
                         v -> {
                             AutowalkConfig.autoEat = v;
                             if (!v) AutoEat.cancel();
                         }),
-                choice(EAT_AT, AutowalkConfig.autoEatAt, "Eat when", "How empty the hunger bar may get before eating. Also eats a little earlier when you are hurt, so you heal.",
-                        v -> AutowalkConfig.autoEatAt = v),
                 toggle(AutowalkConfig.autoBoat, "Auto-boat", "When the way leads across a lake, river or sea, and you carry a boat, it puts the boat in, rows across, and takes the boat along again. Without a boat it swims.",
                         v -> AutowalkConfig.autoBoat = v),
-                choice(BOAT_MIN, AutowalkConfig.autoBoatMin, "Boat for over", "Only get the boat out for water at least this long. Shorter stretches are swum.",
-                        v -> AutowalkConfig.autoBoatMin = v),
-                toggle(AutowalkConfig.avoidMonsters, "Avoid monsters", "Plans the route around hostile creatures it can see (zombies, skeletons, creepers, spiders).",
-                        v -> AutowalkConfig.avoidMonsters = v),
-                toggle(AutowalkConfig.fightBack, "Fight back", "When a zombie, spider or similar monster gets within reach, stops, faces it and hits it with the best sword or axe you carry, then walks on. Never fights creepers.",
-                        v -> AutowalkConfig.fightBack = v),
-                toggle(AutowalkConfig.autoShield, "Auto-shield", "With a shield in your off hand, it raises the shield for the moment an arrow is coming or a creeper is about to blow, facing it, and lowers it again. Walking slows down while the shield is up, so it is never held longer than needed.",
-                        v -> AutowalkConfig.autoShield = v),
-                toggle(AutowalkConfig.autoArmor, "Auto-armor", "Puts on the best armor from your inventory while walking, since armor is what cuts the damage when something does hit you.",
-                        v -> AutowalkConfig.autoArmor = v),
                 toggle(AutowalkConfig.autoBed, "Auto-bed", "When night falls during a walk and you carry a bed, it puts the bed down, sleeps until morning, and takes the bed along again. Off by default: sleeping also moves your spawn point to that spot.",
                         v -> AutowalkConfig.autoBed = v),
-                toggle(AutowalkConfig.eta, "Estimated time of arrival", "A small readout in the bottom-right corner with the time and distance left. The time is worked out as you go from how fast you are really getting closer, so it starts as a rough guess and gets more accurate the longer the walk goes on. Hills, ice and water can still change it.",
-                        v -> AutowalkConfig.eta = v),
+                toggle(AutowalkConfig.autoArmor, "Auto-armor", "Puts on the best armor from your inventory while walking, since armor is what cuts the damage when something does hit you.",
+                        v -> AutowalkConfig.autoArmor = v),
+                toggle(AutowalkConfig.fightBack, "Fight back", "When a zombie, spider or similar monster gets within reach, stops, faces it and hits it with the best sword or axe you carry, then walks on. Never fights creepers.",
+                        v -> AutowalkConfig.fightBack = v),
+                toggle(AutowalkConfig.eta, "Arrival time", "A small readout in the bottom-right corner with the time and distance left. The time is worked out as you go from how fast you are really getting closer, so it starts as a rough guess and gets more accurate the longer the walk goes on. Hills, ice and water can still change it.",
+                        v -> AutowalkConfig.eta = v)};
+        AbstractWidget[] more = {
+                choice(EAT_AT, AutowalkConfig.autoEatAt, "Eat when", "How empty the hunger bar may get before eating. Also eats a little earlier when you are hurt, so you heal.",
+                        v -> AutowalkConfig.autoEatAt = v),
+                choice(BOAT_MIN, AutowalkConfig.autoBoatMin, "Boat for over", "Only get the boat out for water at least this long. Shorter stretches are swum.",
+                        v -> AutowalkConfig.autoBoatMin = v),
+                toggle(AutowalkConfig.saveFood, "Save food", "Sprinting uses a lot of food, walking uses none. On a long trip with little food it walks, so there is food left to heal with, and only sprints to get away from monsters or once the food is enough for the rest of the way.",
+                        v -> AutowalkConfig.saveFood = v),
+                toggle(AutowalkConfig.hunt, "Hunt for food", "When the food you carry runs low and no monster is near, it kills a cow, pig, sheep, chicken or rabbit close to the way and picks up the meat. Off by default: it never attacks animals unless you turn this on.",
+                        v -> AutowalkConfig.hunt = v),
+                toggle(AutowalkConfig.avoidMonsters, "Avoid monsters", "Plans the route around hostile creatures it can see (zombies, skeletons, creepers, spiders).",
+                        v -> AutowalkConfig.avoidMonsters = v),
+                toggle(AutowalkConfig.autoShield, "Auto-shield", "With a shield in your off hand, it raises the shield for the moment an arrow is coming or a creeper is about to blow, facing it, and lowers it again. Walking slows down while the shield is up, so it is never held longer than needed.",
+                        v -> AutowalkConfig.autoShield = v),
                 toggle(AutowalkConfig.keyCancel, "Keys stop walk", "Pressing a movement key (W, A, S, D) or sneak hands control back to you. Off: only the mouse, the Stop button or /autowalk stop end a walk.",
                         v -> AutowalkConfig.keyCancel = v),
                 choice(MOUSE, AutowalkConfig.mouseCancelPx, "Mouse stops walk", "Moving the mouse a lot means you want control back. How big a move it takes.",
-                        v -> AutowalkConfig.mouseCancelPx = v));
+                        v -> AutowalkConfig.mouseCancelPx = v)};
+        Button toggleMore = Button.builder(Component.literal(travelMore ? "Fewer options" : "More options..."), b -> {
+            travelMore = !travelMore;
+            b.setMessage(Component.literal(travelMore ? "Fewer options" : "More options..."));
+            repositionElements();
+        }).size(150, BTN).tooltip(Tooltip.create(Component.literal("When to eat, how long water must be for the boat, saving food, hunting, monsters, the shield, and what hands control back to you."))).build();
+        return gridTab("Travel", this::travelNotes, () -> {
+            var cells = new ArrayList<AbstractWidget>(List.of(basic));
+            if (travelMore) cells.addAll(List.of(more));
+            cells.add(toggleMore); // last, after an even number of cells: always a row of its own
+            return cells.toArray(AbstractWidget[]::new);
+        });
     }
 
     private List<Component> travelNotes() {
@@ -404,8 +431,6 @@ public final class AutowalkScreen extends Screen {
 
     private PanelTab cameraTab() {
         return gridTab("Camera", List::of,
-                toggle(AutowalkConfig.follow, "Look ahead", "The view turns along the way like a person looking where they walk. Off: the view stays where you point it.",
-                        AutowalkClient::setFollowView),
                 toggle(AutowalkConfig.showRoute, "Show route line", "Draws the planned way as a line on the ground and marks the destination with a pillar. Off keeps the view clean. Always hidden while the cinematic camera films.",
                         v -> AutowalkConfig.showRoute = v),
                 toggle(AutowalkConfig.cinematic, "Cinematic shots", "Films your walk from far-away cameras, like a movie, cutting between shots. Your view comes back when you arrive or press a key. Which shots, and how often, is under Advanced.",
@@ -437,7 +462,6 @@ public final class AutowalkScreen extends Screen {
                             AutowalkConfig.backend = v;
                             AutowalkConfig.save();
                         }),
-                choice(LOOK, AutowalkConfig.lookAheadNodes, "Look ahead by", "How far down the path the view looks when Look ahead is on.", v -> AutowalkConfig.lookAheadNodes = v),
                 Button.builder(Component.literal("Shot mix..."), b -> minecraft.setScreen(new ShotMixScreen(this))).size(150, BTN)
                         .tooltip(Tooltip.create(Component.literal("Which cinematic shots are used and how often, also per kind of terrain."))).build(),
                 Button.builder(Component.literal("Animals to film..."), b -> minecraft.setScreen(new AnimalsScreen(this))).size(150, BTN)

@@ -61,6 +61,8 @@ public final class CinematicCamera {
     private static java.util.List<V3> friendly = java.util.List.of();
     private static int frames;
     private static LivingEntity cutaway;
+    /** Seconds between cutaways to animals, on average: very rare, a walk film is about the walker (was ~20 s, read as a nature documentary). */
+    private static final double CUTAWAY_GAP = 240;
     private static double cutawayEnd;
     private static double nextCutaway;
 
@@ -119,6 +121,16 @@ public final class CinematicCamera {
         if (director != null) {
             director.requestCut(ShotType.ORBIT);
             director.hold(); // the closing 360 degree pan goes on until the player does something
+        }
+    }
+
+    /** Something to film after the walk after all (a fight on the arrival spot): leave the closing orbit for ordinary shots, until {@link #walkEnded} again. */
+    public static void resumeFilming() {
+        if (!active || !walkEnded) return;
+        walkEnded = false;
+        if (director != null) {
+            director.unhold();
+            director.requestCut(null);
         }
     }
 
@@ -215,6 +227,9 @@ public final class CinematicCamera {
         }
         Pose next = director.update(t, dt, subject);
         pose = next;
+        // the eye-level shot IS the player's own first-person view (rigid to the head, arm drawn, no HUD): vanilla renders it as is
+        CameraType want = firstPerson() ? CameraType.FIRST_PERSON : CameraType.THIRD_PERSON_BACK;
+        if (mc.options.getCameraType() != want) mc.options.setCameraType(want);
         if (next.cut()) {
             cutSinceLastCheck = true;
             say("cut -> " + next.shot());
@@ -239,13 +254,13 @@ public final class CinematicCamera {
             if (cutaway != null) endCutaway();
             return;
         }
-        if (Double.isNaN(nextCutaway)) nextCutaway = t + 8 + cutawayRng.nextDouble() * 8;
+        if (Double.isNaN(nextCutaway)) nextCutaway = t + CUTAWAY_GAP * (0.5 + cutawayRng.nextDouble());
         if (cutaway != null) {
             if (t >= cutawayEnd || !cutaway.isAlive() || cutaway.distanceTo(p) > 48) endCutaway();
             return;
         }
         if (t < nextCutaway) return;
-        nextCutaway = t + 14 + cutawayRng.nextDouble() * 12;
+        nextCutaway = t + CUTAWAY_GAP * (0.7 + 0.6 * cutawayRng.nextDouble());
         var near = mc.level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(30),
                 e -> e != p && filmable(e) && e.distanceTo(p) > 4);
         if (near.isEmpty()) return;
@@ -263,20 +278,26 @@ public final class CinematicCamera {
 
     @SubscribeEvent
     static void onFov(ViewportEvent.ComputeFov event) {
-        if (active && pose != null) event.setFOV(pose.fov());
+        if (active && pose != null && !firstPerson()) event.setFOV(pose.fov());
     }
 
     @SubscribeEvent
     static void onHand(RenderHandEvent event) {
-        if (active) event.setCanceled(true); // the first-person hand would float at the camera
+        if (active && !firstPerson()) event.setCanceled(true); // the first-person hand would float at the camera (the eye-level shot keeps it, as normal play does)
     }
 
     /** A film frame has no hotbar or crosshair; only chat (debug narration) stays. */
     @SubscribeEvent
     static void onGui(RenderGuiLayerEvent.Pre event) {
         if (!active) return;
-        if (firstPerson()) event.setCanceled(true); // the eye-level shot is a clean frame: no crosshair, chat or readouts
+        if (firstPerson()) event.setCanceled(true); // the eye-level shot is a clean frame: the arm, but no crosshair, hotbar, chat or readouts
         else if (!event.getName().equals(VanillaGuiLayers.CHAT) && !event.getName().equals(EtaHud.ID)) event.setCanceled(true);
+    }
+
+    /** The eye-level shot: the whole GUI pass, so other mods' overlays drawn after the layers (Xaero's minimap) go too. */
+    @SubscribeEvent
+    static void onGuiPass(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre event) {
+        if (firstPerson()) event.setCanceled(true);
     }
 
     /** Horizontal unit vector toward the sun while it is rising (east) or setting (west), else null. */
@@ -323,7 +344,7 @@ public final class CinematicCamera {
         return active && pose != null && pose.shot() == dev.joost.autowalk.cinematic.ShotType.HEAD_CAM;
     }
 
-    /** In the eye-level shot the player's own head would fill the lens, so the model is not drawn. */
+    /** In the eye-level shot the player's own head would fill the lens, so the model is not drawn (vanilla first person draws only the arm). */
     @SubscribeEvent
     static void onPlayerRender(net.neoforged.neoforge.client.event.RenderPlayerEvent.Pre event) {
         if (firstPerson() && event.getEntity() == Minecraft.getInstance().player) event.setCanceled(true);

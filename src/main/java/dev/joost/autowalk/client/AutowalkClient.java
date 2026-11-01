@@ -29,8 +29,12 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 @EventBusSubscriber(modid = Autowalk.MOD_ID, value = Dist.CLIENT)
 public final class AutowalkClient {
     private static final long VIEW_SEED = System.nanoTime();
-    private static final dev.joost.autowalk.core.HumanAim yawAim = new dev.joost.autowalk.core.HumanAim(VIEW_SEED, 2.0, 0.25);
-    private static final dev.joost.autowalk.core.HumanAim pitchAim = new dev.joost.autowalk.core.HumanAim(VIEW_SEED ^ 0x9E3779B97F4A7C15L, 1.5, 0.15);
+    /** A steady view (the default): wider deadbands, no settled micro-twitches. {@code -Dautowalk.view.rigid=false} = the earlier livelier hand. */
+    public static final boolean RIGID_VIEW = !"false".equals(System.getProperty("autowalk.view.rigid"));
+    private static final dev.joost.autowalk.core.HumanAim yawAim = RIGID_VIEW ? new dev.joost.autowalk.core.HumanAim(VIEW_SEED, 3.5, 0.0)
+            : new dev.joost.autowalk.core.HumanAim(VIEW_SEED, 2.0, 0.25);
+    private static final dev.joost.autowalk.core.HumanAim pitchAim = RIGID_VIEW ? new dev.joost.autowalk.core.HumanAim(VIEW_SEED ^ 0x9E3779B97F4A7C15L, 3.0, 0.0)
+            : new dev.joost.autowalk.core.HumanAim(VIEW_SEED ^ 0x9E3779B97F4A7C15L, 1.5, 0.15);
     private static double viewClock;
 
     private static WalkSession session;
@@ -131,6 +135,24 @@ public final class AutowalkClient {
         debug("walking on (" + session.backendName() + ")");
     }
 
+    /** Guarding the arrival spot (tests). */
+    public static boolean guarding() {
+        return ArrivalGuard.on();
+    }
+
+    /** The current walk only takes the player back to the arrival spot after a fight ({@link ArrivalGuard}): no new arrival note or ETA. */
+    private static boolean returning;
+
+    /** After a fight on the arrival spot: walk back to it (the walk's ETA, note and camera orbit carry on). */
+    static void returnTo(Pos spot) {
+        WalkSession old = session;
+        if (old != null) old.stop();
+        session = newSession(walkView, spot, 1, false);
+        lastReported = WalkSession.State.RUNNING;
+        returning = true;
+        eventsShown = 0;
+    }
+
     /** The boat reached a goal that lies on the water: the walk is over (a new path-finder session could not plan from a boat). */
     private static void arrivedOnWater() {
         WalkSession old = session;
@@ -149,6 +171,8 @@ public final class AutowalkClient {
         AutoEat.cancel();
         AutoFight.reset();
         AutoShield.reset();
+        ArrivalGuard.end();
+        returning = false;
         if (session != null) session.stop();
         session = null;
         CinematicCamera.stop(); // taking over (key, mouse, stop button): the camera is yours again at once
@@ -179,6 +203,8 @@ public final class AutowalkClient {
 
     /** What the corner pill should say right now, or null for nothing. */
     private static final String JOIN_CMD = System.getProperty("autowalk.joincmd");
+    /** Once per game: a respawn makes a new player whose ticks count from 0 again (it re-ran a kit's "clear" after a death). */
+    private static boolean joinCmdDone;
 
     // ---- the server correcting the walk (anticheat setbacks) ----
     private static final dev.joost.autowalk.core.SetbackMeter setbacks = new dev.joost.autowalk.core.SetbackMeter();
@@ -331,7 +357,10 @@ public final class AutowalkClient {
         WalkSession s = session;
         if (p == null || mc.level == null) return;
         // -Dautowalk.joincmd="autowalk goto ~300 ~;...": typed 5 s after joining (testing on a server without a hand on the keyboard)
-        if (p.tickCount == 100 && JOIN_CMD != null) for (String c : JOIN_CMD.split(";")) if (!c.isBlank()) p.connection.sendCommand(c.trim());
+        if (p.tickCount == 100 && JOIN_CMD != null && !joinCmdDone) {
+            joinCmdDone = true;
+            for (String c : JOIN_CMD.split(";")) if (!c.isBlank()) p.connection.sendCommand(c.trim());
+        }
         boolean overlays = AutowalkConfig.showRoute && !CinematicCamera.active();
         if (overlays != overlaysShown && BaritoneLoader.available()) { // Baritone's route line and goal pillar: off unless asked for
             overlaysShown = overlays;
@@ -347,6 +376,7 @@ public final class AutowalkClient {
         if (!walking) {
             // The walk is over: the closing orbit, the arrived pill and water-treading all end at once on any input.
             if (postWalkEffectsActive() && userActive(mc, mouse)) releaseAfterWalk();
+            else if (ArrivalGuard.on()) ArrivalGuard.tick(mc, p);
             if (treadWater) { // stop treading once we are out of the water
                 dryTicks = p.isInWater() ? 0 : dryTicks + 1;
                 if (dryTicks > 40) treadWater = false;
@@ -370,7 +400,7 @@ public final class AutowalkClient {
             if (s.state() == WalkSession.State.RUNNING && !JumpAssist.committed()) AutoShield.tick(mc, p);
             if (s.state() == WalkSession.State.RUNNING && !AutoShield.active() && !JumpAssist.committed()) AutoFight.tick(mc, p); // a raised shield comes first
             dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.FIGHT, t1);
-        } else if (AutoFight.active() || AutoShield.active()) {
+        } else if (!ArrivalGuard.on() && (AutoFight.active() || AutoShield.active())) {
             AutoFight.reset();
             AutoShield.reset();
         }
@@ -433,7 +463,7 @@ public final class AutowalkClient {
                 debug(sprint ? "food budget: sprinting" + (threat ? " (monster close)" : "") : "food budget: walking to save food");
             }
         }
-        if (s.state() == WalkSession.State.RUNNING) {
+        if (s.state() == WalkSession.State.RUNNING && !returning) {
             remaining = distanceToGoal(p, s.goal());
             eta.update(mc.level.getGameTime() / 20.0, remaining, s.estimatedSeconds());
         }
@@ -447,9 +477,13 @@ public final class AutowalkClient {
             lastReported = s.state();
             if (s.state() != WalkSession.State.RUNNING) {
                 CinematicCamera.walkEnded();
-                if (s.state() == WalkSession.State.ARRIVED) {
+                if (returning) { // back on the arrival spot (or as close as it gets): guard on, nothing new to announce
+                    returning = false;
+                    ArrivalGuard.begin(p);
+                } else if (s.state() == WalkSession.State.ARRIVED) {
                     arrivedAtNanos = System.nanoTime();
                     endNote = new EndNote("Arrived", 0x55FF55, arrivedAtNanos);
+                    if (!p.isPassenger()) ArrivalGuard.begin(p);
                 } else if (s.state() == WalkSession.State.FAILED) {
                     endNote = new EndNote("Couldn't find a way", 0xFF7777, System.nanoTime());
                 }
@@ -471,17 +505,18 @@ public final class AutowalkClient {
 
     /** True while something we started after the walk is still showing (so it can be released on input). */
     public static boolean postWalkEffectsActive() {
-        return CinematicCamera.active() || treadWater || arrivedAtNanos != 0;
+        return CinematicCamera.active() || treadWater || arrivedAtNanos != 0 || ArrivalGuard.on();
     }
 
     /** After arriving, any real input counts: keys, jump, mouse buttons, a screen opening, or the mouse moving at all. */
     private static boolean userActive(Minecraft mc, double mousePx) {
         var o = mc.options;
-        return manualInput(mc) || o.keyJump.isDown() || o.keyAttack.isDown() || (o.keyUse.isDown() && !AutoEat.holdingUse()) || o.keySprint.isDown()
+        return manualInput(mc) || o.keyJump.isDown() || o.keyAttack.isDown() || (o.keyUse.isDown() && !AutoEat.holdingUse() && !AutoShield.active()) || o.keySprint.isDown()
                 || mc.screen != null || mousePx > 8 || mouseWindow.recent() > 40;
     }
 
     private static void releaseAfterWalk() {
+        ArrivalGuard.end();
         CinematicCamera.stop();
         treadWater = false;
         arrivedAtNanos = 0;
@@ -636,7 +671,7 @@ public final class AutowalkClient {
     /** Pitch while standing to work out a parkour jump: down at the blocks ahead. */
     private static final double SIZING_UP_PITCH = 28;
 
-    private static final dev.joost.autowalk.core.MouseHand mouseHand = new dev.joost.autowalk.core.MouseHand(VIEW_SEED ^ 0x5DEECE66DL);
+    private static final dev.joost.autowalk.core.MouseHand mouseHand = new dev.joost.autowalk.core.MouseHand(VIEW_SEED ^ 0x5DEECE66DL, RIGID_VIEW ? 0.04 : 0.10);
 
     @SubscribeEvent
     static void onMovementInput(MovementInputUpdateEvent event) {
@@ -670,8 +705,9 @@ public final class AutowalkClient {
             // so each retry started at the bottom of a 2-deep pool failed at once ("no path", 330 blocks short).
             if ((event.getEntity().isUnderWater() || (event.getEntity().isInWater() && !s.pathing())) && !event.getInput().jumping) event.getInput().jumping = true;
             if (!careful && !AutoFight.active() && !AutoFight.collecting() && !AutoFight.hunting() && !AutoShield.active()) { long t1 = dev.joost.autowalk.core.PerfMeter.start(); SprintJumper.apply((LocalPlayer) event.getEntity(), event.getInput(), s); dev.joost.autowalk.core.PerfMeter.stop(dev.joost.autowalk.core.PerfMeter.Section.JUMP, t1); }
-        } else if (treadWater && event.getEntity().isInWater()) {
-            event.getInput().jumping = true; // arrived in water: keep jumping to stay afloat until the user takes over
+        } else {
+            if (ArrivalGuard.busy()) ArrivalGuard.movementInput(event.getInput(), (LocalPlayer) event.getEntity()); // arrived: fighting off a monster
+            if (treadWater && event.getEntity().isInWater()) event.getInput().jumping = true; // arrived in water: keep jumping to stay afloat until the user takes over
         }
         if (s != null) asKeys(event.getInput(), (LocalPlayer) event.getEntity());
         if (SimCheck.ON) {
@@ -702,7 +738,7 @@ public final class AutowalkClient {
         boolean exact = AutowalkConfig.parkour || !MOUSE_STEER || JumpAssist.active() || tight(p);
         int[] k = exact ? keyDither.keys(in.forwardImpulse, in.leftImpulse) : keySteady.keys(in.forwardImpulse, in.leftImpulse);
         if (exact) keySteady.reset();
-        jitter.tick(k[0], k[1], p.getYRot(), p.getX(), p.getZ());
+        jitter.tick(k[0], k[1], p.getYRot(), p.getXRot(), p.getX(), p.getZ());
         in.up = k[0] > 0;
         in.down = k[0] < 0;
         in.left = k[1] > 0;
@@ -861,14 +897,6 @@ public final class AutowalkClient {
                                         return 0;
                                     }
                                 }))))
-                .then(Commands.literal("lookahead")
-                        .then(Commands.argument("nodes", IntegerArgumentType.integer(1, 40)).executes(c -> {
-                            AutowalkConfig.lookAheadNodes = IntegerArgumentType.getInteger(c, "nodes");
-                            AutowalkConfig.save();
-                            c.getSource().sendSuccess(() -> Msg.line("camera looks " + AutowalkConfig.lookAheadNodes
-                                    + " steps ahead in follow mode"), false);
-                            return 1;
-                        })))
                 .then(Commands.literal("autoeat")
                         .executes(c -> setAutoEat(c.getSource(), !AutowalkConfig.autoEat))
                         .then(Commands.literal("on").executes(c -> setAutoEat(c.getSource(), true)))
@@ -894,10 +922,6 @@ public final class AutowalkClient {
                             c.getSource().sendSuccess(() -> Msg.line("auto-boat rows across water longer than " + AutowalkConfig.autoBoatMin + " blocks"), false);
                             return 1;
                         }))))
-                .then(Commands.literal("follow")
-                        .executes(c -> setFollow(c.getSource(), !AutowalkConfig.follow))
-                        .then(Commands.literal("on").executes(c -> setFollow(c.getSource(), true)))
-                        .then(Commands.literal("off").executes(c -> setFollow(c.getSource(), false))))
                 .then(HomeCommands.build())
                 .then(Commands.literal("gui").executes(c -> {
                     AutowalkScreen.requestOpen();
@@ -940,10 +964,9 @@ public final class AutowalkClient {
     private static int config(net.minecraft.commands.CommandSourceStack src) {
         String[] lines = {
                 "backend " + AutowalkConfig.backend + " (baritone installed: " + BaritoneLoader.available() + ")",
-                "follow " + onOff(AutowalkConfig.follow) + ", lookahead " + AutowalkConfig.lookAheadNodes,
                 "autoeat " + onOff(AutowalkConfig.autoEat) + " at hunger " + AutowalkConfig.autoEatAt + "/20, autoboat " + onOff(AutowalkConfig.autoBoat)
                         + " for water over " + AutowalkConfig.autoBoatMin + " blocks",
-                "cinematic " + onOff(AutowalkConfig.cinematic) + ", target " + AutowalkConfig.cinematicTarget.name().toLowerCase(),
+                "cinematic " + onOff(AutowalkConfig.cinematic) + ", target " + AutowalkConfig.cinematicTarget.name().toLowerCase() + ", shot length " + AutowalkConfig.shotLength,
                 "fast " + onOff(AutowalkConfig.fast) + ", eta " + onOff(AutowalkConfig.eta) + ", debug " + onOff(AutowalkConfig.debug),
                 "mousecancel " + AutowalkConfig.mouseCancelPx + " px, homes " + HomeBook.homes().size()};
         for (String l : lines) src.sendSuccess(() -> Msg.line(l), false);
@@ -974,14 +997,6 @@ public final class AutowalkClient {
         AutowalkConfig.save();
         src.sendSuccess(() -> Msg.line("auto-boat " + (on ? "ON: rows across water longer than " + AutowalkConfig.autoBoatMin
                 + " blocks when you carry a boat, and takes the boat along" : "OFF: swims across")), false);
-        return 1;
-    }
-
-    private static int setFollow(net.minecraft.commands.CommandSourceStack src, boolean on) {
-        AutowalkConfig.follow = on;
-        AutowalkConfig.save();
-        src.sendSuccess(() -> Msg.line("view follow " + (on ? "ON: the view glides along the route, looking ahead; it pulls back against small mouse movements, a big one takes control"
-                : "OFF: the view stays wherever you point it")), false);
         return 1;
     }
 

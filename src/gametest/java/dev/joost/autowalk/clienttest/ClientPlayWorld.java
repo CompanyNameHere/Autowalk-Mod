@@ -30,7 +30,7 @@ public final class ClientPlayWorld {
     static final String NAME = "autowalk-play";
     static final long SEED = Long.getLong("autowalk.seed", 20261016L);
 
-    private static boolean started, greeted;
+    private static boolean started, greeted, respawned;
     private static int greetDelay;
 
     private ClientPlayWorld() {}
@@ -51,6 +51,13 @@ public final class ClientPlayWorld {
                                 .value().createWorldDimensions(), new TitleScreen());
             }
         }
+        // a world saved with the player dead opens on the death screen, where nothing ticks (and -Dautowalk.joincmd never runs): respawn.
+        // Only then: a death while playing is the player's to see (respawning at once lost a walker its kit and put it among zombies at spawn).
+        if (started && !greeted && mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen && mc.player != null && !respawned) {
+            respawned = true;
+            mc.player.respawn();
+            mc.setScreen(null);
+        }
         if (started && !greeted && mc.player != null && mc.level != null && ++greetDelay > 60) {
             greeted = true;
             String[] lines = {
@@ -60,7 +67,7 @@ public final class ClientPlayWorld {
                     "/autowalk stop              or just press W/A/S/D/Shift, or move the mouse a lot",
                     "/autowalk cinematic on      GTA-style cuts, ETA stays in the corner",
                     "/autowalk debug on          narrate what it is doing",
-                    "/autowalk help is not a thing; tab-complete /autowalk to see everything (setting, backend, eta, follow...)"};
+                    "/autowalk help is not a thing; tab-complete /autowalk to see everything (setting, backend, eta, cinematic...)"};
             for (String l : lines) mc.player.displayClientMessage(Component.literal(l), false);
         }
     }

@@ -44,6 +44,9 @@ final class AutoFight {
         return target != null;
     }
 
+    /** Guarding the arrival spot ({@link ArrivalGuard}): nowhere to walk on to, so a pack or a shooter about is no reason not to fight, and no hunting. */
+    static boolean guarding;
+
     /** A creeper close by, or one already fusing: get away from it now, and never stand still (see {@link #tick}). */
     private static int panicTicks;
     private static float panicHeading;
@@ -68,8 +71,14 @@ final class AutoFight {
                 || (e instanceof net.minecraft.world.entity.monster.Drowned d && d.getMainHandItem().is(net.minecraft.world.item.Items.TRIDENT));
     }
 
+    /** A shooter that stands on the ground within a walk: the arrival guard goes and hits it rather than stand in its sights (a skeleton
+     * 6-11 blocks off shot a guard dead through 11 shield raises). Not blazes, ghasts or guardians. */
+    static boolean chaseable(LivingEntity e) {
+        return shooter(e) && !(e instanceof Blaze || e instanceof Ghast || e instanceof Guardian) && e.isAlive() && !e.isInvisible();
+    }
+
     private static boolean fightable(LivingEntity e) {
-        if (!(e instanceof Enemy) || e instanceof Creeper || e instanceof EnderMan || shooter(e)) return false;
+        if (!(e instanceof Enemy) || e instanceof Creeper || e instanceof EnderMan || (shooter(e) && !(guarding && chaseable(e)))) return false;
         if (e instanceof ZombifiedPiglin z && !z.isAngry()) return false;
         return e.isAlive() && !e.isInvisible();
     }
@@ -124,7 +133,7 @@ final class AutoFight {
         // A pack: standing to fight the first one lets the rest catch up (a 5000-block night walk died to 3-4 zombies after 20 s in one spot).
         // Walk on instead; with monsters close the food budget lets it sprint, and a sprinting walker outpaces zombies.
         int pack = mc.level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(PACK_RANGE), e -> e != p && fightable(e) && p.distanceTo(e) <= PACK_RANGE).size();
-        if (pack >= 2) {
+        if (pack >= 2 && !guarding) {
             prey = null;
             if (target != null) {
                 AutowalkClient.debugLine("more than one coming, walking on");
@@ -148,11 +157,11 @@ final class AutoFight {
                 restoreIfCalm(p);
                 return;
             }
-            if (!mc.level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(24, 10, 24), e -> e.isAlive() && shooter(e)).isEmpty()) {
+            if (!guarding && !mc.level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(24, 10, 24), e -> e.isAlive() && shooter(e)).isEmpty()) {
                 restoreIfCalm(p);
                 return; // shooters about: keep moving instead of standing in their sights
             }
-            if (hunt(mc, p)) return; // short of food: off to an animal (movementInput walks there)
+            if (!guarding && hunt(mc, p)) return; // short of food: off to an animal (movementInput walks there)
             LivingEntity attacker = attacker(p);
             List<LivingEntity> near = mc.level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(REACH + 1.5),
                     e -> e != p && (fightable(e) || e == attacker) && p.distanceTo(e) <= REACH + e.getBbWidth() / 2);

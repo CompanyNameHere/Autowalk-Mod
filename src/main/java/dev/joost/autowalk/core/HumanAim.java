@@ -86,8 +86,8 @@ public final class HumanAim {
             reactAt = Double.NaN;
         }
 
-        // Settled: every so often a tiny correction, like a hand that is never perfectly still.
-        if (!moving && Math.abs(err) <= deadband && now >= nextMicro) {
+        // Settled: every so often a tiny correction, like a hand that is never perfectly still (none with microAmp 0: a rigid view).
+        if (microAmp > 0 && !moving && Math.abs(err) <= deadband && now >= nextMicro) {
             double amp = err + gauss() * microAmp;
             subs.add(new Sub(now, 0.22, amp));
             nextMicro = now + 0.8 + rng.nextDouble() * 1.4;

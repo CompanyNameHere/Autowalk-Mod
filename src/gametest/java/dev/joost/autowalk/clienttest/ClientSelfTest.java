@@ -717,7 +717,12 @@ public final class ClientSelfTest {
             case 130 -> net.minecraft.client.Screenshot.grab(shots, "homes_screen.png", mc.getMainRenderTarget(), c -> { });
             case 132 -> ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(1);
             case 134 -> net.minecraft.client.Screenshot.grab(shots, "screen_travel.png", mc.getMainRenderTarget(), c -> { });
-            case 136 -> ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(2);
+            case 135 -> ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).showTravelMore(true);
+            case 136 -> {
+                net.minecraft.client.Screenshot.grab(shots, "screen_travel_more.png", mc.getMainRenderTarget(), c -> { });
+                ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).showTravelMore(false);
+                ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(2);
+            }
             case 138 -> net.minecraft.client.Screenshot.grab(shots, "screen_camera.png", mc.getMainRenderTarget(), c -> { });
             case 139 -> ((dev.joost.autowalk.client.AutowalkScreen) mc.screen).selectTab(3);
             case 140 -> {
@@ -779,7 +784,7 @@ public final class ClientSelfTest {
     // --- auto-eat + auto-boat on a real client (TravelChecks): two simulated crossings, both starting hungry with a boat ---
     //   lake_from_shore: an 80x161 lake, 3 deep, starting on the bank (Baritone swims it rather than walk round).
     //   sea_from_water:  a 220-block sea, 7 deep, walled in, starting while already swimming; the far shore is beyond render distance.
-    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "lake_from_shore", "sea_from_water"};
+    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "lake_from_shore", "sea_from_water"};
     // bed_night: flat land at night with a bed in the pack and auto-bed on: it must sleep to morning, take the bed along and arrive.
     private static int bedSleepTicks, bedMaxBlocks;
     private static long bedStartDay;
@@ -804,6 +809,10 @@ public final class ClientSelfTest {
         }
         if (name.equals("bed_night")) {
             bedStep(mc, t);
+            return;
+        }
+        if (name.startsWith("guard_")) {
+            guardStep(mc, t, name);
             return;
         }
         if (name.startsWith("skel_") || name.startsWith("creep_")) {
@@ -929,6 +938,120 @@ public final class ClientSelfTest {
         bad += bedCheck("autobed_took_bed_along", beds == 1 && bedBlocks == 0, "beds in inventory " + beds + ", bed blocks left " + bedBlocks);
         bad += bedCheck("autobed_arrived", arrived, "state " + state + String.format(Locale.ROOT, " at %.1f,%.1f", p.getX(), p.getZ()));
         System.out.println("[autowalk-travel] bed_night: " + (bad == 0 ? "all ok" : bad + " failed"));
+        travelFailures += bad;
+        travelIdx++;
+        phaseTicks = 0;
+        server_reset(mc);
+        if (travelIdx >= TRAVEL.length) {
+            failures += travelFailures;
+            finish();
+        }
+    }
+
+    // guard_arrival: walk 30 blocks at night with the movie camera on, arrive, then 2 zombies come and the player is shoved 4 blocks off the spot.
+    // Pass = zombies dead, back within 1.5 blocks of the arrival spot, the camera left the orbit for the fight and went back to it, alive.
+    private static double guardX, guardZ;
+    private static int guardArrivedAt, guardSpawnAt;
+    private static boolean guardSawOtherShot;
+
+    // guard_skeleton: the same, but a skeleton 9 blocks off the spot (no shove): it must be run at and killed, not blocked for ever.
+    private static void guardStep(Minecraft mc, int t, String name) {
+        boolean skel = name.equals("guard_skeleton");
+        MinecraftServer server = mc.getSingleplayerServer();
+        var p = mc.player;
+        if (t == 1) {
+            server.execute(() -> {
+                ServerLevel level = server.overworld();
+                server.setDifficulty(Difficulty.EASY, true);
+                server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+                server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+                level.setDayTime(18000); // midnight: zombies do not burn
+                ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                sp.teleportTo(level, 0.5, -60, 0.5, -90f, 0f);
+                var inv = sp.getInventory();
+                inv.clearContent();
+                inv.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_SWORD));
+                inv.offhand.set(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHIELD));
+                inv.setItem(9, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_CHESTPLATE));
+                inv.setItem(18, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BREAD, 16));
+                inv.selected = 0;
+                sp.setHealth(sp.getMaxHealth());
+                sp.getFoodData().setFoodLevel(20);
+            });
+        }
+        if (t < 80) return;
+        if (t == 80) {
+            dev.joost.autowalk.client.AutowalkConfig.cinematic = true;
+            guardArrivedAt = guardSpawnAt = -1;
+            guardSawOtherShot = false;
+            mobDamage = 0;
+            mobLastHealth = p.getHealth();
+            AutowalkClient.start(Pos.anyY(30, 0), 1);
+            return;
+        }
+        if (p.getHealth() < mobLastHealth) mobDamage += mobLastHealth - p.getHealth();
+        mobLastHealth = p.getHealth();
+        var s = AutowalkClient.session();
+        var pose = dev.joost.autowalk.client.CinematicCamera.pose();
+        var shot = pose == null ? null : pose.shot();
+        if (guardArrivedAt < 0) {
+            if (s != null && s.state() == WalkSession.State.ARRIVED) {
+                guardArrivedAt = t;
+                guardX = p.getX();
+                guardZ = p.getZ();
+            } else if (t > 80 + 20 * 60) {
+                guardEnd(mc, guardCheck(name, "arrived", false, "state " + (s == null ? "none" : s.state())));
+            }
+            return;
+        }
+        if (t == guardArrivedAt + 60) {
+            int bad = guardCheck(name, "orbit_after_arrival", shot == dev.joost.autowalk.cinematic.ShotType.ORBIT, "shot " + shot)
+                    + guardCheck(name, "guarding", AutowalkClient.guarding(), "not guarding");
+            if (bad > 0) {
+                guardEnd(mc, bad);
+                return;
+            }
+            guardSpawnAt = t;
+            double gx = guardX, gz = guardZ;
+            server.execute(() -> {
+                ServerLevel level = server.overworld();
+                if (skel) {
+                    spawnMobs(level, net.minecraft.world.entity.EntityType.SKELETON, gx + 9, gz + 2, 1, 1);
+                    return;
+                }
+                spawnMobs(level, net.minecraft.world.entity.EntityType.ZOMBIE, gx + 7, gz + 3, 1, 1);
+                spawnMobs(level, net.minecraft.world.entity.EntityType.ZOMBIE, gx - 6, gz - 4, 1, 1);
+                ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
+                sp.teleportTo(level, gx + 4, -60, gz, sp.getYRot(), sp.getXRot()); // shoved off the spot
+            });
+            return;
+        }
+        if (guardSpawnAt < 0) return;
+        if (shot != null && shot != dev.joost.autowalk.cinematic.ShotType.ORBIT) guardSawOtherShot = true;
+        int zombies = mc.level.getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, p.getBoundingBox().inflate(32), e -> e.isAlive()).size();
+        double off = Math.hypot(p.getX() - guardX, p.getZ() - guardZ);
+        boolean done = zombies == 0 && off <= 1.5 && shot == dev.joost.autowalk.cinematic.ShotType.ORBIT && t > guardSpawnAt + 60;
+        if (!done && t < guardSpawnAt + 20 * 60 && p.isAlive()) return;
+        int bad = guardCheck(name, "monsters_killed", zombies == 0, zombies + " monsters left")
+                + guardCheck(name, "back_on_spot", off <= 1.5, String.format(Locale.ROOT, "%.1f blocks off the spot", off))
+                + guardCheck(name, "filmed_the_fight", guardSawOtherShot, "the camera never left the orbit")
+                + guardCheck(name, "orbit_again", shot == dev.joost.autowalk.cinematic.ShotType.ORBIT, "shot " + shot)
+                + guardCheck(name, "alive", p.isAlive(), "died");
+        System.out.println("[autowalk-travel] " + name + ": " + (bad == 0 ? "all ok" : bad + " failed") + String.format(Locale.ROOT,
+                " (%d ticks after the zombies came, damage %.0f)", t - guardSpawnAt, mobDamage));
+        guardEnd(mc, bad);
+    }
+
+    private static int guardCheck(String name, String what, boolean ok, String why) {
+        return bedCheckN(name, what, ok, why);
+    }
+
+    private static void guardEnd(Minecraft mc, int bad) {
+        AutowalkClient.stop();
+        dev.joost.autowalk.client.AutowalkConfig.cinematic = false;
+        MinecraftServer server = mc.getSingleplayerServer();
+        server.execute(() -> server.overworld().getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class,
+                new net.minecraft.world.phys.AABB(-100, -70, -100, 200, 0, 100)).forEach(e -> e.discard()));
         travelFailures += bad;
         travelIdx++;
         phaseTicks = 0;

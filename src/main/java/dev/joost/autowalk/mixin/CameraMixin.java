@@ -24,7 +24,7 @@ public abstract class CameraMixin {
     @Inject(method = "setup", at = @At("TAIL"))
     private void autowalk$cinematic(BlockGetter level, Entity entity, boolean detached, boolean reverse, float partialTick, CallbackInfo ci) {
         Pose p = CinematicCamera.active() ? CinematicCamera.pose() : null;
-        if (p == null) return;
+        if (p == null || CinematicCamera.firstPerson()) return; // the eye-level shot is the player's own view, untouched
         this.detached = true; // so the local player's model is drawn
         setPosition(p.pos().x(), p.pos().y(), p.pos().z());
         setRotation((float) p.yaw(), (float) p.pitch(), (float) p.roll());
