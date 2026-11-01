@@ -38,6 +38,12 @@ final class ArrivalGuard {
     private static LivingEntity chase;
     /** Go after a shooter this close (blocks) that is also near the spot. */
     static final double CHASE_RANGE = 16;
+    /** Closer than this to what it fights: stand and swing; further: step after it. */
+    static final double FIGHT_REACH = 2.6;
+    /** Never chase something further than this from the spot (blocks); bare-handed it once ran 38 blocks after a skeleton and died there. */
+    static final double LEASH = 24;
+    /** Below this health, with no shield up, run from shooters instead of fighting them. */
+    static final float RETREAT_HEALTH = 8;
     private static int stepTicks;
 
     /** Started on arrival: the spot to keep. */
@@ -105,8 +111,18 @@ final class ArrivalGuard {
         for (Creeper c : mc.level.getEntitiesOfClass(Creeper.class, p.getBoundingBox().inflate(CREEPER_NEAR + 3, 4, CREEPER_NEAR + 3), Creeper::isAlive)) {
             if (creeper == null || p.distanceTo(c) < p.distanceTo(creeper)) creeper = c;
         }
-        if (creeper != null && (p.distanceTo(creeper) < CREEPER_NEAR || (!Float.isNaN(awayYaw) && p.distanceTo(creeper) < CREEPER_NEAR + 3))) {
-            awayYaw = (float) Math.toDegrees(Math.atan2(-(p.getX() - creeper.getX()), p.getZ() - creeper.getZ()));
+        // Hurt, nothing to block with, a shooter about: get away from it rather than trade blows (bare-handed, a skeleton won 1 of 2).
+        LivingEntity shooter = null;
+        if (p.getHealth() < RETREAT_HEALTH && !AutoShield.active()) {
+            for (LivingEntity e : mc.level.getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(CHASE_RANGE, 6, CHASE_RANGE), AutoFight::chaseable)) {
+                if (shooter == null || p.distanceTo(e) < p.distanceTo(shooter)) shooter = e;
+            }
+        }
+        LivingEntity flee = creeper != null && (p.distanceTo(creeper) < CREEPER_NEAR || (!Float.isNaN(awayYaw) && p.distanceTo(creeper) < CREEPER_NEAR + 3)) ? creeper : shooter;
+        if (flee != null) {
+            awayYaw = (float) Math.toDegrees(Math.atan2(-(p.getX() - flee.getX()), p.getZ() - flee.getZ()));
+            chase = null;
+            if (flee == shooter && AutoFight.active()) AutoFight.reset();
         } else {
             awayYaw = Float.NaN;
         }
@@ -144,8 +160,11 @@ final class ArrivalGuard {
 
     /** Movement while guarding: stand still to fight or block, back straight away from a creeper, step the last bit onto the spot. */
     static void movementInput(Input in, LocalPlayer p) {
-        float chaseYaw = chase == null || AutoFight.active() ? Float.NaN
-                : (float) Math.toDegrees(Math.atan2(-(chase.getX() - p.getX()), chase.getZ() - p.getZ()));
+        // after a shooter in sight; or after what it is fighting once that is out of reach (a skeleton backs off: a guard that stood still in the
+        // fight landed nothing for 12 s, gave up and was shot dead)
+        LivingEntity after = AutoFight.active() ? (p.distanceTo(AutoFight.target()) > FIGHT_REACH ? AutoFight.target() : null) : chase;
+        if (after != null && Math.hypot(after.getX() - spotX, after.getZ() - spotZ) > LEASH) after = null; // not off across the map after it
+        float chaseYaw = after == null ? Float.NaN : (float) Math.toDegrees(Math.atan2(-(after.getX() - p.getX()), after.getZ() - p.getZ()));
         if (!Float.isNaN(awayYaw) || !Float.isNaN(stepYaw) || !Float.isNaN(chaseYaw)) {
             boolean away = !Float.isNaN(awayYaw), run = away || !Float.isNaN(chaseYaw);
             float yaw = away ? awayYaw : !Float.isNaN(chaseYaw) ? chaseYaw : stepYaw;

@@ -684,3 +684,7 @@ was re-expressed as keys relative to a view looking 8 steps on and dithered: str
   AND ~3 s ahead hidden. FIXED_FAR: forest factor 0.3 -> 2.5, placed inside its distance band (`farBand`: 45-90% of the render distance, max 60-150 blocks) 60-90
   deg off the way ahead, reasons "too near"/"too far". CHASE_LOW weight 0 (user finds it ugly) and out of the fallback list.
   Forest film, seed 147322246, 300 blocks: planted share of screen time ~40% -> 70%, far shot 0 -> 1 placement, shots held up to 30 s.
+- **Guard vs a skeleton** (from a death in play: no kit after an earlier death, fought 17 s, gave up, shot): while guarding the walker steps after its fight
+  target when it is beyond 2.6 blocks (a skeleton backs off; standing still landed nothing), never gives a fight up (`AutoFight.guarding`), never chases further
+  than 24 blocks from the spot (`LEASH`), and below 8 health with no shield up runs from shooters (`RETREAT_HEALTH`). With a sword: skeleton dead in ~9 s, 2-3 damage
+  (was 12-22 s, 5-15). Bare-handed (`guard_skeleton_bare`): before 1 death in 2; now alive 3/3 + 1 (19-27 damage), the skeleton survives; pass = alive and within 30 of the spot.

@@ -44,6 +44,11 @@ final class AutoFight {
         return target != null;
     }
 
+    /** What it is fighting, or null. */
+    static LivingEntity target() {
+        return target;
+    }
+
     /** Guarding the arrival spot ({@link ArrivalGuard}): nowhere to walk on to, so a pack or a shooter about is no reason not to fight, and no hunting. */
     static boolean guarding;
 
@@ -176,7 +181,7 @@ final class AutoFight {
             selectWeapon(mc, p);
         }
         fightTicks++;
-        if (fightTicks > GIVE_UP_TICKS) { // not getting anywhere: run on, leave it for a bit
+        if (fightTicks > GIVE_UP_TICKS && !guarding) { // not getting anywhere: run on, leave it for a bit (a guard has nowhere to run on to)
             AutowalkClient.debugLine("fight is taking too long, walking on");
             target = null;
             cooldown = COOLDOWN_TICKS;

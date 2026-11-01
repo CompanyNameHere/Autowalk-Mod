@@ -788,7 +788,7 @@ public final class ClientSelfTest {
     // --- auto-eat + auto-boat on a real client (TravelChecks): two simulated crossings, both starting hungry with a boat ---
     //   lake_from_shore: an 80x161 lake, 3 deep, starting on the bank (Baritone swims it rather than walk round).
     //   sea_from_water:  a 220-block sea, 7 deep, walled in, starting while already swimming; the far shore is beyond render distance.
-    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "pit_dig", "lake_from_shore", "sea_from_water"};
+    private static final String[] TRAVEL = {"mobs_zombies", "mobs_creepers", "mobs_skeletons", "mobs_mixed", "mobs_ambush", "mobs_gauntlet", "mobs_pointblank", "mobs_waves", "mobs_bears", "shield_speed", "skel_1_0_0","skel_1_1_0","skel_1_2_0","skel_2_0_0","skel_2_1_0","skel_2_2_0","skel_3_0_0","skel_3_1_0","skel_3_2_0","skel_4_0_0","skel_4_1_0","skel_4_2_0","skel_1_0_1","skel_1_1_1","skel_1_2_1","skel_2_0_1","skel_2_1_1","skel_2_2_1","skel_3_0_1","skel_3_1_1","skel_3_2_1","skel_4_0_1","skel_4_1_1","skel_4_2_1", "creep_1_0_0","creep_1_1_0","creep_1_2_0","creep_2_0_0","creep_2_1_0","creep_2_2_0","creep_3_0_0","creep_3_1_0","creep_3_2_0","creep_4_0_0","creep_4_1_0","creep_4_2_0","creep_1_0_1","creep_1_1_1","creep_1_2_1","creep_2_0_1","creep_2_1_1","creep_2_2_1","creep_3_0_1","creep_3_1_1","creep_3_2_1","creep_4_0_1","creep_4_1_1","creep_4_2_1", "bed_night", "guard_arrival", "guard_skeleton", "guard_skeleton_bare", "pit_dig", "lake_from_shore", "sea_from_water"};
     // bed_night: flat land at night with a bed in the pack and auto-bed on: it must sleep to morning, take the bed along and arrive.
     private static int bedSleepTicks, bedMaxBlocks;
     private static long bedStartDay;
@@ -1020,7 +1020,7 @@ public final class ClientSelfTest {
 
     // guard_skeleton: the same, but a skeleton 9 blocks off the spot (no shove): it must be run at and killed, not blocked for ever.
     private static void guardStep(Minecraft mc, int t, String name) {
-        boolean skel = name.equals("guard_skeleton");
+        boolean skel = name.startsWith("guard_skeleton"), bare = name.equals("guard_skeleton_bare"); // bare: no sword, armor or shield (as after a death)
         MinecraftServer server = mc.getSingleplayerServer();
         var p = mc.player;
         if (t == 1) {
@@ -1034,9 +1034,11 @@ public final class ClientSelfTest {
                 sp.teleportTo(level, 0.5, -60, 0.5, -90f, 0f);
                 var inv = sp.getInventory();
                 inv.clearContent();
-                inv.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_SWORD));
-                inv.offhand.set(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHIELD));
-                inv.setItem(9, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_CHESTPLATE));
+                if (!bare) {
+                    inv.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_SWORD));
+                    inv.offhand.set(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SHIELD));
+                    inv.setItem(9, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_CHESTPLATE));
+                }
                 inv.setItem(18, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BREAD, 16));
                 inv.selected = 0;
                 sp.setHealth(sp.getMaxHealth());
@@ -1096,6 +1098,14 @@ public final class ClientSelfTest {
         double off = Math.hypot(p.getX() - guardX, p.getZ() - guardZ);
         boolean done = zombies == 0 && off <= 1.5 && shot == dev.joost.autowalk.cinematic.ShotType.ORBIT && t > guardSpawnAt + 60;
         if (!done && t < guardSpawnAt + 20 * 60 && p.isAlive()) return;
+        if (bare) { // bare-handed against a skeleton the honest goal is to live through it (it backs off when hurt), not to win
+            int badBare = guardCheck(name, "alive", p.isAlive(), "died")
+                    + guardCheck(name, "stayed_near_the_spot", off <= 30, String.format(Locale.ROOT, "%.1f blocks off the spot", off));
+            System.out.println("[autowalk-travel] " + name + ": " + (badBare == 0 ? "all ok" : badBare + " failed") + String.format(Locale.ROOT,
+                    " (alive after %d ticks, damage %.0f, %d monsters left, %.1f blocks off the spot)", t - guardSpawnAt, mobDamage, zombies, off));
+            guardEnd(mc, badBare);
+            return;
+        }
         int bad = guardCheck(name, "monsters_killed", zombies == 0, zombies + " monsters left")
                 + guardCheck(name, "back_on_spot", off <= 1.5, String.format(Locale.ROOT, "%.1f blocks off the spot", off))
                 + guardCheck(name, "filmed_the_fight", guardSawOtherShot, "the camera never left the orbit")
