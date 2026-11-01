@@ -9,7 +9,7 @@ with icebergs, water crossings and hills; the same terrain the tests walk), and 
 ## Commands (all `/autowalk ...`, tab-complete everything)
 | Command | What it does |
 |---|---|
-| `goto ~500 ~` / `goto 1000 -30` / `goto 1000 70 -30` | walk to x z (`~` = relative to you; a third number is an exact y) |
+| `goto ~500 ~` / `goto 1000 -30` / `goto 1000 -30 70` | walk to x z (`~` = relative to you; a third number is an exact y) |
 | `stop` | stop (W/A/S/D/Shift also stop it, so does moving the mouse a lot) |
 | `cinematic on|off` | GTA-style camera cuts while walking; `cinematic cut [shot]` forces a cut, `cinematic target nearby` adds cutaways to animals |
 | `eta on|off` | the small ETA pill, bottom-right |

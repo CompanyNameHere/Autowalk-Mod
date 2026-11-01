@@ -67,6 +67,9 @@ final class AutoFight {
     static void reset() {
         end();
         cooldown = 0;
+        prey = null;
+        loot = null;
+        huntTicks = collectTicks = 0;
     }
 
     /** Shooters: standing still to fight anything while one of these is about just gets you shot. */
@@ -112,6 +115,11 @@ final class AutoFight {
     }
 
     static void tick(Minecraft mc, LocalPlayer p) {
+        if (!AutowalkConfig.hunt && prey != null) {
+            if (target == prey) end();
+            prey = null;
+            huntTicks = 0;
+        }
         if ((!AutowalkConfig.fightBack && !AutowalkConfig.avoidMonsters) || mc.gameMode == null || mc.screen != null || p.getAbilities().invulnerable) {
             if (target != null) end();
             return;
@@ -346,6 +354,8 @@ final class AutoFight {
     private static void end() {
         target = null;
         var mc = Minecraft.getInstance();
-        if (mc.player != null && (swappedFrom >= 0 || prevSelected >= 0)) restore(mc, mc.player);
+        if (mc.player != null && mc.gameMode != null && (swappedFrom >= 0 || prevSelected >= 0)) restore(mc, mc.player);
+        swappedFrom = swappedInto = prevSelected = -1;
+        panicTicks = 0;
     }
 }

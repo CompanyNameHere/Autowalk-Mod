@@ -9,6 +9,7 @@ import net.neoforged.fml.ModList;
 public final class BaritoneLoader {
     /** Baritone's mod id (sic: the jar really says "baritoe"). */
     public static final String MOD_ID = "baritoe";
+    private static Boolean apiAvailable;
 
     private BaritoneLoader() {}
 

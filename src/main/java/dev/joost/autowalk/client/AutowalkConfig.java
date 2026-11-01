@@ -47,7 +47,7 @@ public final class AutowalkConfig {
     public static volatile boolean debug = Boolean.getBoolean("autowalk.debug");
 
     /** {@code /autowalk backend auto|baritone|own}, or -Dautowalk.backend=... */
-    public static volatile Backend backend = Backend.valueOf(System.getProperty("autowalk.backend", "auto").toUpperCase());
+    public static volatile Backend backend = enumProperty("backend", Backend.class, Backend.AUTO);
 
     /**
      * Follow-view only: how many path steps ahead of the player the camera looks, so it swings into a turn a moment
@@ -66,7 +66,15 @@ public final class AutowalkConfig {
 
     /** {@code /autowalk cinematic target player|nearby}, or -Dautowalk.cinematic.target=... */
     public static volatile CinematicTarget cinematicTarget =
-            CinematicTarget.valueOf(System.getProperty("autowalk.cinematic.target", "nearby").toUpperCase());
+            enumProperty("cinematic.target", CinematicTarget.class, CinematicTarget.NEARBY);
+
+    private static <E extends Enum<E>> E enumProperty(String key, Class<E> type, E fallback) {
+        try {
+            return Enum.valueOf(type, System.getProperty("autowalk." + key, fallback.name()).trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return fallback;
+        }
+    }
 
     /** The small ETA pill in the corner while walking. {@code /autowalk eta [on|off]}, or -Dautowalk.noeta=true. */
     public static volatile boolean eta = !Boolean.getBoolean("autowalk.noeta");
@@ -154,11 +162,15 @@ public final class AutowalkConfig {
         if (loaded) return;
         loaded = true;
         if (testRun() || !java.nio.file.Files.exists(file())) return;
+        loadFrom(file());
+    }
+
+    static void loadFrom(java.nio.file.Path source) {
         var props = new java.util.Properties();
-        try (var in = java.nio.file.Files.newBufferedReader(file())) {
+        try (var in = java.nio.file.Files.newBufferedReader(source)) {
             props.load(in);
         } catch (Exception e) {
-            org.slf4j.LoggerFactory.getLogger("autowalk").warn("could not read {}: {}", file(), e.toString());
+            org.slf4j.LoggerFactory.getLogger("autowalk").warn("could not read {}: {}", source, e.toString());
             return;
         }
         for (String k : KEYS) {
@@ -168,12 +180,12 @@ public final class AutowalkConfig {
             try {
                 set(k, v.trim());
             } catch (RuntimeException e) {
-                org.slf4j.LoggerFactory.getLogger("autowalk").warn("ignoring {}={} in {}", k, v, file());
+                org.slf4j.LoggerFactory.getLogger("autowalk").warn("ignoring {}={} in {}", k, v, source);
             }
         }
     }
 
-    private static void set(String k, String v) {
+    static void set(String k, String v) {
         switch (k) {
             case "autoeat" -> autoEat = Boolean.parseBoolean(v);
             case "autoeat.at" -> autoEatAt = Math.max(0, Math.min(19, Integer.parseInt(v)));
@@ -191,7 +203,7 @@ public final class AutowalkConfig {
             case "parkour" -> parkour = Boolean.parseBoolean(v);
             case "paths" -> takePaths = Boolean.parseBoolean(v);
             case "cinematic" -> cinematic = Boolean.parseBoolean(v);
-            case "cinematic.target" -> cinematicTarget = CinematicTarget.valueOf(v.toUpperCase());
+            case "cinematic.target" -> cinematicTarget = CinematicTarget.valueOf(v.toUpperCase(java.util.Locale.ROOT));
             case "mousecancel" -> mouseCancelPx = Math.max(0, Integer.parseInt(v));
             case "keycancel" -> keyCancel = Boolean.parseBoolean(v);
             case "fast" -> fast = Boolean.parseBoolean(v);
@@ -199,20 +211,26 @@ public final class AutowalkConfig {
                 ignoredMobs.clear();
                 for (String id : v.split(",")) if (!id.isBlank()) ignoredMobs.add(id.trim());
             }
-            case "shotlength" -> shotLength = applyLength(Math.max(0.5, Math.min(4, Double.parseDouble(v))));
+            case "shotlength" -> shotLength = applyLength(finiteRange(v, 0.5, 4));
             case "shots" -> {
                 for (String part : v.split(",")) {
                     String[] kv = part.split("=");
-                    if (kv.length == 2) dev.joost.autowalk.cinematic.ShotType.valueOf(kv[0].trim().toUpperCase()).weight = Math.max(0, Math.min(100, Double.parseDouble(kv[1])));
+                    if (kv.length == 2) dev.joost.autowalk.cinematic.ShotType.valueOf(kv[0].trim().toUpperCase(java.util.Locale.ROOT)).weight = finiteRange(kv[1], 0, 100);
                 }
             }
-            case "backend" -> backend = Backend.valueOf(v.toUpperCase());
+            case "backend" -> backend = Backend.valueOf(v.toUpperCase(java.util.Locale.ROOT));
             case "debug" -> debug = Boolean.parseBoolean(v);
             case "dev" -> devMode = Boolean.parseBoolean(v);
             case "devoverlay" -> devOverlay = Boolean.parseBoolean(v);
             case "welcomed" -> welcomed = Boolean.parseBoolean(v);
             default -> { }
         }
+    }
+
+    private static double finiteRange(String value, double min, double max) {
+        double number = Double.parseDouble(value);
+        if (!Double.isFinite(number)) throw new IllegalArgumentException("expected a finite number");
+        return Math.max(min, Math.min(max, number));
     }
 
     private static String get(String k) {
@@ -233,7 +251,7 @@ public final class AutowalkConfig {
             case "parkour" -> String.valueOf(parkour);
             case "paths" -> String.valueOf(takePaths);
             case "cinematic" -> String.valueOf(cinematic);
-            case "cinematic.target" -> cinematicTarget.name().toLowerCase();
+            case "cinematic.target" -> cinematicTarget.name().toLowerCase(java.util.Locale.ROOT);
             case "mousecancel" -> String.valueOf(mouseCancelPx);
             case "keycancel" -> String.valueOf(keyCancel);
             case "fast" -> String.valueOf(fast);
@@ -242,11 +260,11 @@ public final class AutowalkConfig {
             case "shots" -> {
                 var sb = new StringBuilder();
                 for (var t : dev.joost.autowalk.cinematic.ShotType.values()) {
-                    if (t.weight != t.defaultWeight) sb.append(sb.length() > 0 ? "," : "").append(t.name().toLowerCase()).append('=').append(t.weight);
+                    if (t.weight != t.defaultWeight) sb.append(sb.length() > 0 ? "," : "").append(t.name().toLowerCase(java.util.Locale.ROOT)).append('=').append(t.weight);
                 }
                 yield sb.toString();
             }
-            case "backend" -> backend.name().toLowerCase();
+            case "backend" -> backend.name().toLowerCase(java.util.Locale.ROOT);
             case "debug" -> String.valueOf(debug);
             case "dev" -> String.valueOf(devMode);
             case "devoverlay" -> String.valueOf(devOverlay);
@@ -258,16 +276,22 @@ public final class AutowalkConfig {
     /** Writes every setting (called after any change from the screen or a command). */
     public static synchronized void save() {
         if (testRun()) return;
+        saveTo(file());
+    }
+
+    static void saveTo(java.nio.file.Path target) {
         var props = new java.util.Properties();
         for (String k : KEYS) props.setProperty(k, get(k));
         props.setProperty("defaults", DEFAULTS);
         try {
-            java.nio.file.Files.createDirectories(file().getParent());
-            try (var out = java.nio.file.Files.newBufferedWriter(file())) {
+            java.nio.file.Files.createDirectories(target.getParent());
+            var temporary = target.resolveSibling(target.getFileName() + ".tmp");
+            try (var out = java.nio.file.Files.newBufferedWriter(temporary)) {
                 props.store(out, "Autowalk settings (also changeable in game: press H, or /autowalk ...)");
             }
+            java.nio.file.Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception e) {
-            org.slf4j.LoggerFactory.getLogger("autowalk").warn("could not save {}: {}", file(), e.toString());
+            org.slf4j.LoggerFactory.getLogger("autowalk").warn("could not save {}: {}", target, e.toString());
         }
     }
 }

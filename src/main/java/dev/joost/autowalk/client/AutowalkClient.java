@@ -181,6 +181,32 @@ public final class AutowalkClient {
         if (session != null) session.stop();
         session = null;
         CinematicCamera.stop(); // taking over (key, mouse, stop button): the camera is yours again at once
+        treadWater = false;
+        dryTicks = 0;
+        arrivedAtNanos = 0;
+        endNote = null;
+        noticeText = null;
+        walkView = null;
+        mouseWindow.clear();
+        lastMouseX = Double.NaN;
+        lookOverride = null;
+        tightTick = -1;
+    }
+
+    @SubscribeEvent
+    static void onLogout(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        stop();
+    }
+
+    /** Portals and world changes must not carry a destination or inventory operation into the next level. */
+    @SubscribeEvent
+    static void onLevelUnload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel) stop();
+    }
+
+    @SubscribeEvent
+    static void onRespawn(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.Clone event) {
+        stop();
     }
 
     /** True while a boat trip has taken over from the walk. */
@@ -399,6 +425,10 @@ public final class AutowalkClient {
         LocalPlayer p = mc.player;
         WalkSession s = session;
         if (p == null || mc.level == null) return;
+        if (!p.isAlive()) {
+            if (s != null || postWalkEffectsActive()) stop();
+            return;
+        }
         // -Dautowalk.joincmd="autowalk goto ~300 ~;...": typed 5 s after joining (testing on a server without a hand on the keyboard)
         // "wait N" pauses N ticks, "waitwalk" until the walk is over (prints how it ended; 60 s at most), "quit" closes the game:
         // one launch can run repeated attempts.
@@ -827,9 +857,9 @@ public final class AutowalkClient {
                             return 1;
                         }).then(Commands.argument("shot", com.mojang.brigadier.arguments.StringArgumentType.word())
                                 .suggests((ctx, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
-                                        java.util.Arrays.stream(dev.joost.autowalk.cinematic.ShotType.values()).map(t -> t.name().toLowerCase()), b))
+                                        java.util.Arrays.stream(dev.joost.autowalk.cinematic.ShotType.values()).map(t -> t.name().toLowerCase(java.util.Locale.ROOT)), b))
                                 .executes(c -> {
-                                    String n = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shot").toUpperCase();
+                                    String n = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shot").toUpperCase(java.util.Locale.ROOT);
                                     try {
                                         CinematicCamera.cut(dev.joost.autowalk.cinematic.ShotType.valueOf(n));
                                         return 1;
@@ -920,7 +950,7 @@ public final class AutowalkClient {
                         .executes(c -> {
                             StringBuilder sb = new StringBuilder("shot mix (% of cuts, base mix): ");
                             for (var t : dev.joost.autowalk.cinematic.ShotType.values()) {
-                                sb.append(t.name().toLowerCase()).append(' ').append(Math.round(dev.joost.autowalk.cinematic.ShotType.percent(t, null))).append("%, ");
+                                sb.append(t.name().toLowerCase(java.util.Locale.ROOT)).append(' ').append(Math.round(dev.joost.autowalk.cinematic.ShotType.percent(t, null))).append("%, ");
                             }
                             c.getSource().sendSuccess(() -> Msg.line(sb.toString()), false);
                             return 1;
@@ -933,14 +963,14 @@ public final class AutowalkClient {
                         }))
                         .then(Commands.argument("shot", com.mojang.brigadier.arguments.StringArgumentType.word())
                                 .suggests((ctx, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
-                                        java.util.Arrays.stream(dev.joost.autowalk.cinematic.ShotType.values()).map(t -> t.name().toLowerCase()), b))
+                                        java.util.Arrays.stream(dev.joost.autowalk.cinematic.ShotType.values()).map(t -> t.name().toLowerCase(java.util.Locale.ROOT)), b))
                                 .then(Commands.argument("weight", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0, 100)).executes(c -> {
-                                    String n = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shot").toUpperCase();
+                                    String n = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "shot").toUpperCase(java.util.Locale.ROOT);
                                     try {
                                         var t = dev.joost.autowalk.cinematic.ShotType.valueOf(n);
                                         t.weight = com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "weight");
                                         AutowalkConfig.save();
-                                        c.getSource().sendSuccess(() -> Msg.line(n.toLowerCase() + " weight " + t.weight + " (about "
+                                        c.getSource().sendSuccess(() -> Msg.line(n.toLowerCase(java.util.Locale.ROOT) + " weight " + t.weight + " (about "
                                                 + Math.round(dev.joost.autowalk.cinematic.ShotType.percent(t, null)) + "% of cuts)"), false);
                                         return 1;
                                     } catch (IllegalArgumentException e) {

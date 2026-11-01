@@ -28,7 +28,7 @@ final class BaritoneSettingsCommand {
                 SharedSuggestionProvider.suggest(BaritoneAPI.getSettings().byLowerName.keySet(), b);
         return Commands.literal("setting")
                 .then(Commands.literal("search").then(Commands.argument("text", StringArgumentType.word()).executes(c -> {
-                    String text = StringArgumentType.getString(c, "text").toLowerCase();
+                    String text = StringArgumentType.getString(c, "text").toLowerCase(java.util.Locale.ROOT);
                     var hits = BaritoneAPI.getSettings().byLowerName.keySet().stream().filter(n -> n.contains(text)).sorted().toList();
                     say(c.getSource(), hits.size() + " settings match '" + text + "': "
                             + hits.stream().limit(40).collect(Collectors.joining(", ")) + (hits.size() > 40 ? ", ..." : ""));
@@ -54,7 +54,7 @@ final class BaritoneSettingsCommand {
 
     private static Settings.Setting<?> find(CommandSourceStack src, String name) {
         BaritoneSession.configure(); // make sure we show/modify the settings after our walker profile, not before
-        Settings.Setting<?> s = BaritoneAPI.getSettings().byLowerName.get(name.toLowerCase());
+        Settings.Setting<?> s = BaritoneAPI.getSettings().byLowerName.get(name.toLowerCase(java.util.Locale.ROOT));
         if (s == null) say(src, "no such Baritone setting: " + name + " (try /autowalk setting search <text>)");
         return s;
     }
@@ -67,7 +67,7 @@ final class BaritoneSettingsCommand {
         Object v;
         try {
             if (t == Boolean.class) {
-                String r = raw.trim().toLowerCase();
+                String r = raw.trim().toLowerCase(java.util.Locale.ROOT);
                 if (!r.equals("true") && !r.equals("false")) {
                     say(src, s.getName() + " is true/false, not '" + raw + "'");
                     return 0;
@@ -89,7 +89,7 @@ final class BaritoneSettingsCommand {
         }
         s.value = v;
         BaritoneOverrides.remember(s);
-        say(src, s.getName() + " = " + v + (WORLD_CHANGING.contains(s.getName().toLowerCase()) && Boolean.TRUE.equals(v)
+        say(src, s.getName() + " = " + v + (WORLD_CHANGING.contains(s.getName().toLowerCase(java.util.Locale.ROOT)) && Boolean.TRUE.equals(v)
                 ? "   (warning: this lets Baritone change the world or your inventory)" : ""));
         return 1;
     }

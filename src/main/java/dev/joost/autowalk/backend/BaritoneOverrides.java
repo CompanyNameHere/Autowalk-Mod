@@ -31,7 +31,7 @@ final class BaritoneOverrides {
     @SuppressWarnings("unchecked")
     static void applyAfterProfile(Settings settings) {
         for (Settings.Setting<?> s : settings.allSettings) {
-            if (simple(s.getValueClass())) profile.put(s.getName().toLowerCase(), s.value);
+            if (simple(s.getValueClass())) profile.put(s.getName().toLowerCase(java.util.Locale.ROOT), s.value);
         }
         if (testRun() || !Files.exists(file())) return;
         try (var in = Files.newBufferedReader(file())) {
@@ -70,14 +70,14 @@ final class BaritoneOverrides {
 
     /** A setting was set by the user: remember it for next time. */
     static void remember(Settings.Setting<?> s) {
-        saved.setProperty(s.getName().toLowerCase(), String.valueOf(s.value));
+        saved.setProperty(s.getName().toLowerCase(java.util.Locale.ROOT), String.valueOf(s.value));
         write();
     }
 
     /** Back to the walker profile (not Baritone's default), and forget the saved change. */
     @SuppressWarnings("unchecked")
     static void reset(Settings.Setting<?> s) {
-        String name = s.getName().toLowerCase();
+        String name = s.getName().toLowerCase(java.util.Locale.ROOT);
         if (profile.containsKey(name)) ((Settings.Setting<Object>) s).value = profile.get(name);
         else s.reset();
         saved.remove(name);

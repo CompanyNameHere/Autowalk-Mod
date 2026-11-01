@@ -49,7 +49,7 @@ public final class ClientSelfTest {
     static final BlockPos ORIGIN = new BlockPos(0, -60, 0);
     static final int SETTLE_TICKS = 30;
 
-    private enum Phase { BOOT, CREATING, JOINING, SETUP, SETTLE, WALKING, HOLD, HOMES, FEATURES, MAPS, PARKOUR, DONE }
+    private enum Phase { BOOT, CREATING, JOINING, SETUP, SETTLE, WALKING, HOLD, HOMES, RELEASE, FEATURES, MAPS, PARKOUR, DONE }
 
     private static Phase phase = Phase.BOOT;
     private static int scenarioIndex;
@@ -101,7 +101,7 @@ public final class ClientSelfTest {
                             phaseTicks = 0;
                             return;
                         }
-                        if (Boolean.getBoolean("autowalk.homestest")) {
+                        if (Boolean.getBoolean("autowalk.homestest") || Boolean.getBoolean("autowalk.releasetest")) {
                             phase = Phase.HOMES;
                             phaseTicks = 0;
                             return;
@@ -112,6 +112,12 @@ public final class ClientSelfTest {
                     if (++worldWaitTicks > 20 * 240) die("world did not load");
                 }
                 case HOMES -> homesStep(mc);
+                case RELEASE -> {
+                    if (dev.joost.autowalk.client.ReleaseChecks.tick(mc)) {
+                        failures += dev.joost.autowalk.client.ReleaseChecks.failures();
+                        finish();
+                    }
+                }
                 case MAPS -> mapsStep(mc);
                 case PARKOUR -> parkourStep(mc);
                 case FEATURES -> featureStep(mc);
@@ -259,7 +265,8 @@ public final class ClientSelfTest {
         boolean timedOut = walkTicks >= s.timeoutTicks();
         if (arrived || failed || timedOut) {
             lastPlanMs = nav.maxPlanMillis();
-            AutowalkClient.stop();
+            // Arrival effects are part of pool_goal: observe them before explicitly stopping.
+            if (!(s.name().startsWith("pool") && arrived)) AutowalkClient.stop();
             record(s, nav.state().name(), timedOut && !arrived && !failed ? "timeout" : nav.detail(), nav.replans());
         }
     }
@@ -289,6 +296,7 @@ public final class ClientSelfTest {
             if (holdMinY < surface - 1.3) holdProblem = String.format(Locale.ROOT, "sank to y=%.1f (surface %.1f): not treading water", holdMinY, surface);
             else if (!released) holdProblem = "keyboard input did not release the post-walk effects";
             holdFinished = true;
+            AutowalkClient.stop();
             record(pendingScenario, pendingStatus, pendingWhy, pendingReplans);
         }
     }
@@ -406,6 +414,8 @@ public final class ClientSelfTest {
                     System.out.println("[autowalk-parkour4] csv: " + ex);
                 }
                 check("parkour4_finished", pkWins > 0, String.join("; ", pkLog));
+                check("parkour4_no_recovery", p4Types.values().stream().allMatch(v -> v[2] + v[3] + v[4] == 0),
+                        "the checkpoint course needed a fall recovery, stuck skip, or stall skip");
                 finish();
                 return;
             }
@@ -746,7 +756,10 @@ public final class ClientSelfTest {
             }
             case 275 -> {
                 check("key_opens_gui", mc.screen instanceof dev.joost.autowalk.client.AutowalkScreen, "screen is " + mc.screen);
-                finish();
+                if (Boolean.getBoolean("autowalk.releasetest")) {
+                    mc.setScreen(null);
+                    phase = Phase.RELEASE;
+                } else finish();
             }
             default -> scaleStep(mc, t, cmd, shots);
         }
@@ -844,6 +857,7 @@ public final class ClientSelfTest {
         if (t == 1) {
             server.execute(() -> {
                 ServerLevel level = server.overworld();
+                resetFeatureArena(level);
                 server.setDifficulty(Difficulty.EASY, true); // peaceful would refill the hunger bar by itself
                 server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
                 server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
@@ -906,6 +920,7 @@ public final class ClientSelfTest {
         if (t == 1) {
             server.execute(() -> {
                 ServerLevel level = server.overworld();
+                resetFeatureArena(level);
                 server.setDifficulty(Difficulty.EASY, true);
                 server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
                 server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(true, server); // so the night can pass once everyone sleeps
@@ -1202,6 +1217,30 @@ public final class ClientSelfTest {
     private static float mobLastHealth;
     private static double mobDamage, mobMinDist;
 
+    /** Discarding mutates the live entity map; use a snapshot so cleanup cannot skip mobs or corrupt its iterator. */
+    private static java.util.List<net.minecraft.world.entity.Entity> entities(ServerLevel level) {
+        var snapshot = new java.util.ArrayList<net.minecraft.world.entity.Entity>();
+        level.getAllEntities().forEach(snapshot::add);
+        return snapshot;
+    }
+
+    /** Combat can leave explosion craters. Every feature case starts on its own flat, clean arena. */
+    private static void resetFeatureArena(ServerLevel level) {
+        for (var e : entities(level)) {
+            if (e instanceof net.minecraft.world.entity.Mob || e instanceof net.minecraft.world.entity.projectile.AbstractArrow
+                    || e instanceof net.minecraft.world.entity.item.ItemEntity || e instanceof net.minecraft.world.entity.vehicle.Boat) e.discard();
+        }
+        var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+        var dirt = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        var at = new BlockPos.MutableBlockPos();
+        for (int x = -24; x <= 190; x++) for (int z = -48; z <= 48; z++) for (int y = -63; y <= -54; y++) {
+            var state = y == -61 ? grass : y < -61 ? dirt : air;
+            at.set(x, y, z);
+            if (level.getBlockState(at) != state) level.setBlock(at, state, 2 | 16);
+        }
+    }
+
     private static void spawnMobs(ServerLevel level, net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob> type, double x, double z, int n, double spread) {
         for (int i = 0; i < n; i++) {
             double px = x + (i % 3) * 1.5, pz = z + (i / 3 - n / 6.0) * spread + (i % 2) * 1.0;
@@ -1217,11 +1256,12 @@ public final class ClientSelfTest {
         if (t == 1) {
             server.execute(() -> {
                 ServerLevel level = server.overworld();
+                resetFeatureArena(level);
                 server.setDifficulty(Difficulty.NORMAL, true);
                 server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
                 server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
                 level.setDayTime(18000);
-                for (var e : level.getAllEntities()) if (e instanceof net.minecraft.world.entity.Mob) e.discard();
+                for (var e : entities(level)) if (e instanceof net.minecraft.world.entity.Mob || e instanceof net.minecraft.world.entity.projectile.AbstractArrow) e.discard();
                 ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
                 sp.teleportTo(level, 5.5, -60, 0.5, -90f, 0f);
                 var inv = sp.getInventory();
@@ -1258,6 +1298,7 @@ public final class ClientSelfTest {
                             bear.setPersistentAngerTarget(sp.getUUID());
                             bear.startPersistentAngerTimer();
                             bear.setTarget(sp);
+                            bear.setNoAi(true); // do not attack during the teleport/chunk-settling interval
                         }
                     }
                     case "mobs_pointblank" -> { } // a creeper appears right ahead, during the walk, below
@@ -1284,6 +1325,9 @@ public final class ClientSelfTest {
         }
         if (t < 60) return;
         if (t == 60) {
+            if (name.equals("mobs_bears")) server.execute(() -> {
+                for (var e : entities(server.overworld())) if (e instanceof net.minecraft.world.entity.animal.PolarBear bear) bear.setNoAi(false);
+            });
             mobLastHealth = p.getHealth();
             mobDamage = 0;
             mobMinDist = 1e9;
@@ -1366,7 +1410,7 @@ public final class ClientSelfTest {
         travelIdx++;
         phaseTicks = 0;
         MinecraftServer sv = mc.getSingleplayerServer();
-        sv.execute(() -> { for (var e : sv.overworld().getAllEntities()) if (e instanceof net.minecraft.world.entity.Mob) e.discard(); });
+        sv.execute(() -> { for (var e : entities(sv.overworld())) if (e instanceof net.minecraft.world.entity.Mob || e instanceof net.minecraft.world.entity.projectile.AbstractArrow) e.discard(); });
         if (travelIdx >= TRAVEL.length) {
             failures += travelFailures;
             finish();
@@ -1394,12 +1438,13 @@ public final class ClientSelfTest {
         if (t == 1) {
             server.execute(() -> {
                 ServerLevel level = server.overworld();
+                resetFeatureArena(level);
                 server.setDifficulty(Difficulty.NORMAL, true);
                 server.tickRateManager().setTickRate(20); // real speed: a faster server skews monsters against the walker (the client cannot keep pace)
                 server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
                 server.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
                 level.setDayTime(18000);
-                for (var e : level.getAllEntities()) if (e instanceof net.minecraft.world.entity.Mob) e.discard();
+                for (var e : entities(level)) if (e instanceof net.minecraft.world.entity.Mob || e instanceof net.minecraft.world.entity.projectile.AbstractArrow) e.discard();
                 ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
                 sp.teleportTo(level, 5.5, -60, 0.5, -90f, 0f);
                 sp.getInventory().clearContent();
@@ -1425,6 +1470,7 @@ public final class ClientSelfTest {
             skelShots = 0;
             skelSeenArrows.clear();
             skelLastHealth = p.getHealth();
+            mobDamage = 0;
             AutowalkClient.start(Pos.anyY(110, 0), 1);
             return;
         }
@@ -1433,6 +1479,7 @@ public final class ClientSelfTest {
         }
         float hp = p.getHealth();
         if (hp < skelLastHealth - 1e-3f) {
+            mobDamage += skelLastHealth - hp;
             var src = p.getLastDamageSource();
             if (src != null && src.type().msgId().equals(creepers ? "explosion.player" : "arrow")) skelHits++;
         }
@@ -1442,6 +1489,8 @@ public final class ClientSelfTest {
         if (!over) return;
         boolean arrived = s != null && s.state() == WalkSession.State.ARRIVED;
         AutowalkClient.stop();
+        travelFailures += bedCheckN(name, "arrived", arrived, "sandbox did not arrive");
+        travelFailures += bedCheckN(name, "alive", p.isAlive(), "died in sandbox");
         skelHitsByN.merge(n, skelHits, Integer::sum);
         skelTotalHits += skelHits;
         skelTotalShots += skelShots;
@@ -1449,7 +1498,7 @@ public final class ClientSelfTest {
         skelLog.add(line);
         System.out.println("[autowalk-travel] " + line);
         MinecraftServer sv = mc.getSingleplayerServer();
-        sv.execute(() -> { for (var e : sv.overworld().getAllEntities()) if (e instanceof net.minecraft.world.entity.Mob || e instanceof net.minecraft.world.entity.projectile.AbstractArrow) e.discard(); });
+        sv.execute(() -> { for (var e : entities(sv.overworld())) if (e instanceof net.minecraft.world.entity.Mob || e instanceof net.minecraft.world.entity.projectile.AbstractArrow) e.discard(); });
         travelIdx++;
         phaseTicks = 0;
         if (!p.isAlive()) mc.player.respawn();
@@ -1471,8 +1520,10 @@ public final class ClientSelfTest {
         var p = mc.player;
         int phaseLen = 200;
         if (t == 1) {
+            mobDamage = 0;
             server.execute(() -> {
                 ServerLevel level = server.overworld();
+                resetFeatureArena(level);
                 server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
                 server.setDifficulty(Difficulty.EASY, true);
                 ServerPlayer sp = server.getPlayerList().getPlayers().get(0);
@@ -1486,6 +1537,8 @@ public final class ClientSelfTest {
         int rel = t - 60;
         int phase = rel / phaseLen, at = rel % phaseLen;
         if (phase > 1) {
+            travelFailures += bedCheckN("shield_speed", "moves_with_shield", shieldDown > 0 && shieldUp > 0 && shieldUp < shieldDown,
+                    "down=" + shieldDown + ", up=" + shieldUp);
             System.out.printf(Locale.ROOT, "[autowalk-travel] shield_speed: walking %.2f blocks per 100 ticks, with the shield up %.2f (%.0f%% of normal)%n", shieldDown, shieldUp, 100 * shieldUp / Math.max(1e-9, shieldDown));
             travelIdx++;
             phaseTicks = 0;

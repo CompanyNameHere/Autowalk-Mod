@@ -160,6 +160,11 @@ final class AutoEat {
     /** Walk cancelled or over: let go of everything right away. */
     static void cancel() {
         Minecraft mc = Minecraft.getInstance();
-        if (eating && mc.player != null) finish(mc, mc.player);
+        if (eating) mc.options.keyUse.setDown(false);
+        if (eating && mc.player != null && mc.gameMode != null) finish(mc, mc.player);
+        eating = false;
+        swappedFrom = swappedInto = prevSelected = -1;
+        lastHurtTick = -1000;
+        warnedNoFood = false;
     }
 }

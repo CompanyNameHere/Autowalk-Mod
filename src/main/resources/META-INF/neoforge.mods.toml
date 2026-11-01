@@ -19,14 +19,14 @@ description='''${mod_description}'''
 [[dependencies.${mod_id}]]
 modId="neoforge"
 type="required"
-versionRange="[21.1.0,)"
+versionRange="[${neo_version},21.2)"
 ordering="NONE"
 side="BOTH"
 
 [[dependencies.${mod_id}]]
 modId="minecraft"
 type="required"
-versionRange="[1.21.1,1.22)"
+versionRange="[${minecraft_version}]"
 ordering="NONE"
 side="BOTH"
 
@@ -34,7 +34,7 @@ side="BOTH"
 [[dependencies.${mod_id}]]
 modId="baritoe"
 type="optional"
-versionRange="[1.11,)"
+versionRange="[1.11.3]"
 ordering="AFTER"
 side="CLIENT"
 
@@ -42,13 +42,13 @@ side="CLIENT"
 [[dependencies.${mod_id}]]
 modId="xaeroworldmap"
 type="optional"
-versionRange="[1.40,)"
+versionRange="[1.47.0]"
 ordering="NONE"
 side="CLIENT"
 
 [[dependencies.${mod_id}]]
 modId="journeymap"
 type="optional"
-versionRange="[1.21.1-6.0,)" # its version is "1.21.1-6.0.9"
+versionRange="[1.21.1-6.0.9]"
 ordering="NONE"
 side="CLIENT"
