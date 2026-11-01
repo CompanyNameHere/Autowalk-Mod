@@ -10,6 +10,7 @@ import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalXZ;
 import dev.joost.autowalk.client.AutowalkConfig;
 import dev.joost.autowalk.core.Pos;
+import dev.joost.autowalk.core.RoadBlocks;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.player.LocalPlayer;
@@ -39,13 +40,24 @@ final class BaritoneSession implements WalkSession {
             double dx = Math.max(0, Math.abs(x - goal.x()) - radius);
             double dz = Math.max(0, Math.abs(z - goal.z()) - radius);
             double base = goal.isAnyY() ? GoalXZ.calculate(dx, dz) : GoalBlock.calculate(dx, y - goal.y(), dz);
-            return base + undergroundPenalty(x, y, z);
+            return base * roadHeuristic + undergroundPenalty(x, y, z);
         }
 
         @Override
         public String toString() {
             return "ArrivalGoal{" + goal + " r" + radius + "}";
         }
+    }
+
+    /**
+     * "Take paths": moves onto roads cost less (BaritoneRoads, via a mixin on Baritone's A*), and the distance estimate is scaled down to
+     * match ({@link RoadBlocks#HEURISTIC_WEIGHT}), or the search never tries a road off the straight line (its discount only shows once walked).
+     */
+    private static volatile double roadHeuristic = 1.0;
+
+    static void applyPaths(boolean on) {
+        dev.joost.autowalk.compat.BaritoneRoads.active = on;
+        roadHeuristic = on ? RoadBlocks.HEURISTIC_WEIGHT : 1.0;
     }
 
     /**
@@ -133,6 +145,7 @@ final class BaritoneSession implements WalkSession {
         }
         applyAvoidance(0); // follows the menu toggle and starts at full strength
         applyParkour();
+        applyPaths(AutowalkConfig.takePaths);
         SURFACE.clear();
         current = this;
         ArrivalGoal g = new ArrivalGoal(goal, radius);
@@ -965,6 +978,7 @@ final class BaritoneSession implements WalkSession {
             setDigging(false);
         }
         stopping = true;
+        applyPaths(false);
         baritone.getPathingBehavior().cancelEverything();
         if (current == this) current = null;
     }

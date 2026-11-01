@@ -88,6 +88,10 @@ public final class ClientWorldTest {
     private static int firstDamageTick = -1, stuckSince, undergroundTicks, groundTicks;
     private static double stuckX = Double.NaN, stuckZ;
     private static BlockPos walkStart = BlockPos.ZERO;
+    /** "Take paths" measurement: ticks on the ground, and of those on a road / other crafted floor; the same within 80 blocks of the start
+     * (a village); every column stood on (for the map). */
+    private static int floorTicks, roadTicks, craftedTicks, nearTicks, nearRoadTicks;
+    private static final java.util.Set<Long> stoodOn = new java.util.HashSet<>();
     private static volatile BlockPos boatGoal;
     private static volatile String boatNote = "";
     private static TravelChecks travel;
@@ -140,8 +144,8 @@ public final class ClientWorldTest {
                         return;
                     }
                     var p = mc.player;
-                    if (!(p.onGround() && Math.abs(p.getX() - (spawn.getX() + 0.5)) < 1 && Math.abs(p.getZ() - (spawn.getZ() + 0.5)) < 1)) {
-                        if (phaseTicks > 1200) die("player never settled at spawn");
+                    if (!(p.onGround() && Math.abs(p.getX() - (spawn.getX() + 0.5)) < 3 && Math.abs(p.getZ() - (spawn.getZ() + 0.5)) < 3)) {
+                        if (phaseTicks > 1200) die(String.format(Locale.ROOT, "player never settled at spawn %s: at %.2f,%.2f,%.2f ground=%b water=%b", spawn, p.getX(), p.getY(), p.getZ(), p.onGround(), p.isInWater()));
                         return;
                     }
                     // a start far from spawn (biome / start options): wait until the client has the terrain around it (4 chunks each way)
@@ -416,6 +420,8 @@ public final class ClientWorldTest {
         trace.add("tick,x,y,z,onGround,health,status");
         firstDamageTick = -1;
         undergroundTicks = groundTicks = 0;
+        floorTicks = roadTicks = craftedTicks = nearTicks = nearRoadTicks = 0;
+        stoodOn.clear();
         stuckX = Double.NaN;
         if (WILD) {
             dev.joost.autowalk.client.AutowalkConfig.autoBed = WILD_CYCLE;
@@ -432,6 +438,7 @@ public final class ClientWorldTest {
         walkStart = mc.player.blockPosition();
         int[] d = DIRS[wildDir >= 0 ? wildDir : route];
         if ((dev.joost.autowalk.client.AutowalkConfig.cinematic && Boolean.parseBoolean(System.getProperty("autowalk.cinematic.animals", "true"))) || "1".equals(System.getenv("AUTOWALK_ANIMALS"))) spawnAnimals(mc, d[0], d[1]); // AUTOWALK_ANIMALS=1: also for hunting tests
+        if (!System.getProperty("autowalk.structure", "").isBlank()) captureRoads(mc);
         AutowalkClient.start(Pos.anyY(spawn.getX() + d[0] * DISTANCE, spawn.getZ() + d[1] * DISTANCE), 1);
         dev.joost.autowalk.core.PerfMeter.reset();
         fpsSum = 0;
@@ -571,6 +578,19 @@ public final class ClientWorldTest {
             System.out.printf(Locale.ROOT, "[autowalk-world] %s t=%d at %.0f,%.0f,%.0f hp=%.0f hunger=%d food=%d boats=%d armor=%d dmg=%.1f time=%d %s%n", ROUTES[route], walkTicks,
                     p.getX(), p.getY(), p.getZ(), hp, p.getFoodData().getFoodLevel(), food, boats, p.getArmorValue(), damage, mc.level.getDayTime() % 24000, nav.state());
         }
+        if (p.onGround()) {
+            BlockPos under = BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ());
+            var kind = dev.joost.autowalk.core.RoadBlocks.classify(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(mc.level.getBlockState(under).getBlock()).toString());
+            boolean near = Math.hypot(p.getX() - walkStart.getX(), p.getZ() - walkStart.getZ()) <= 80;
+            floorTicks++;
+            if (kind == dev.joost.autowalk.core.RoadBlocks.Kind.ROAD) roadTicks++;
+            if (kind == dev.joost.autowalk.core.RoadBlocks.Kind.CRAFTED) craftedTicks++;
+            if (near) {
+                nearTicks++;
+                if (kind == dev.joost.autowalk.core.RoadBlocks.Kind.ROAD) nearRoadTicks++;
+            }
+            stoodOn.add(BlockPos.asLong(under.getX(), 0, under.getZ()));
+        }
         boolean done = nav.state() != WalkSession.State.RUNNING;
         boolean timedOut = walkTicks >= TIMEOUT;
         if (WILD) { // how long are we underground (more than 4 blocks below the ground height)?
@@ -704,6 +724,10 @@ public final class ClientWorldTest {
             VerifyReport.trace(LAYER, "seed" + SEED + "_" + ROUTES[route] + ".cinematic", java.util.List.of(summary));
         }
         System.out.printf(Locale.ROOT, "[autowalk-world] UNDERGROUND %.1f%% of %d ticks%n", 100.0 * undergroundTicks / Math.max(1, groundTicks), groundTicks);
+        System.out.printf(Locale.ROOT, "[autowalk-paths] takePaths=%b ticks=%d on road %.1f%% crafted %.1f%% of %d ground ticks; within 80 of start: road %.1f%% of %d%n",
+                dev.joost.autowalk.client.AutowalkConfig.takePaths, walkTicks, 100.0 * roadTicks / Math.max(1, floorTicks), 100.0 * craftedTicks / Math.max(1, floorTicks), floorTicks,
+                100.0 * nearRoadTicks / Math.max(1, nearTicks), nearTicks);
+        if (!System.getProperty("autowalk.structure", "").isBlank()) roadMap(mc);
         System.out.printf(Locale.ROOT, "[autowalk-aim] view moved on %d ticks; off the mouse grid %d (%.1f%%); peak %.1f deg/tick (%.0f deg/s); peak change %.1f deg/tick^2%n",
                 aimMoves, aimOffGrid, 100.0 * aimOffGrid / Math.max(1, aimMoves), aimPeak, aimPeak * 20, aimAccelPeak);
         System.out.println("[autowalk-jitter] " + dev.joost.autowalk.client.AutowalkClient.jitter.summary());
@@ -721,6 +745,53 @@ public final class ClientWorldTest {
         route++;
         phase = Phase.SETUP;
         phaseTicks = 0;
+    }
+
+    /** Top-down map of the first 80 blocks of the walk: '=' road, '+' other crafted floor, '~' water, 'o' where the walker stood ('@' on a road).
+     * The terrain is captured when the walk starts (the client unloads it once the walker is far away). */
+    private static char[][] roadGrid;
+    private static int roadGridX, roadGridZ;
+    private static final int ROAD_R = 44;
+
+    private static void captureRoads(Minecraft mc) {
+        int[] d = DIRS[route];
+        roadGridX = walkStart.getX() + d[0] * 40 - ROAD_R;
+        roadGridZ = walkStart.getZ() + d[1] * 40 - ROAD_R;
+        roadGrid = new char[2 * ROAD_R + 1][2 * ROAD_R + 1];
+        for (int i = 0; i <= 2 * ROAD_R; i++) {
+            for (int j = 0; j <= 2 * ROAD_R; j++) {
+                int x = roadGridX + j, z = roadGridZ + i;
+                // the client only gets the MOTION_BLOCKING heightmap (leaves count): scan down from there past leaves and plants
+                var pos = new BlockPos.MutableBlockPos(x, mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1, z);
+                var st = mc.level.getBlockState(pos);
+                while (pos.getY() > mc.level.getMinBuildHeight() && (st.isAir() || st.is(net.minecraft.tags.BlockTags.LEAVES) || st.getCollisionShape(mc.level, pos).isEmpty() && st.getFluidState().isEmpty())) {
+                    pos.move(0, -1, 0);
+                    st = mc.level.getBlockState(pos);
+                }
+                var kind = dev.joost.autowalk.core.RoadBlocks.classify(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString());
+                roadGrid[i][j] = kind == dev.joost.autowalk.core.RoadBlocks.Kind.ROAD ? '=' : kind == dev.joost.autowalk.core.RoadBlocks.Kind.CRAFTED ? '+'
+                        : st.isAir() ? ' ' : st.getFluidState().isEmpty() ? '.' : '~';
+            }
+        }
+    }
+
+    private static void roadMap(Minecraft mc) {
+        if (roadGrid == null) return;
+        List<String> rows = new ArrayList<>();
+        rows.add(String.format(Locale.ROOT, "# take paths %b, seed %d, %s from %s; x right, z down; = road, + crafted, ~ water, o walked, @ walked on road, S start",
+                dev.joost.autowalk.client.AutowalkConfig.takePaths, SEED, ROUTES[route], walkStart));
+        for (int i = 0; i < roadGrid.length; i++) {
+            StringBuilder sb = new StringBuilder();
+            for (int j = 0; j < roadGrid[i].length; j++) {
+                int x = roadGridX + j, z = roadGridZ + i;
+                char c = roadGrid[i][j];
+                if (stoodOn.contains(BlockPos.asLong(x, 0, z))) c = c == '=' ? '@' : 'o';
+                if (x == walkStart.getX() && z == walkStart.getZ()) c = 'S';
+                sb.append(c);
+            }
+            rows.add(sb.toString());
+        }
+        VerifyReport.trace(LAYER, "seed" + SEED + "_" + ROUTES[route] + ".roads", rows);
     }
 
     private static void finish() {

@@ -123,13 +123,17 @@ public final class AutowalkConfig {
     /** The one-time "press H" hint has been shown (saved, so it appears on the very first join only). Test runs never show it. */
     public static volatile boolean welcomed = testRun();
 
+    /** "Take paths": routes prefer roads and floors people built (village streets, planks, cobblestone...) where they lead roughly the
+     * right way ({@link dev.joost.autowalk.core.RoadBlocks}). OFF by default. {@code /autowalk paths on|off}, Travel tab "Take paths". */
+    public static volatile boolean takePaths = Boolean.getBoolean("autowalk.paths");
+
     /** During a walk, pressing a movement key (or shift) hands control back. */
     public static volatile boolean keyCancel = !"false".equals(System.getProperty("autowalk.keycancel"));
 
     // ---- saved between game sessions (config/autowalk.properties). Test runs never read or write it. ----
 
     private static final String[] KEYS = {"autoeat", "autoeat.at", "autoboat", "autobed", "avoid", "fightback", "autoarmor", "autoboat.min", "eta", "cinematic",
-            "cinematic.target", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "ignoredmobs", "shotlength", "shots", "backend", "debug", "dev", "devoverlay", "welcomed"};
+            "cinematic.target", "mousecancel", "keycancel", "fast", "route", "savefood", "shield", "hunt", "parkour", "paths", "ignoredmobs", "shotlength", "shots", "backend", "debug", "dev", "devoverlay", "welcomed"};
     private static boolean loaded;
     /** Bumped when defaults change on purpose: a file from before keeps the player's other settings but takes the new defaults of {@link #RESET_AT_2}. */
     private static final String DEFAULTS = "2";
@@ -185,6 +189,7 @@ public final class AutowalkConfig {
             case "shield" -> autoShield = Boolean.parseBoolean(v);
             case "hunt" -> hunt = Boolean.parseBoolean(v);
             case "parkour" -> parkour = Boolean.parseBoolean(v);
+            case "paths" -> takePaths = Boolean.parseBoolean(v);
             case "cinematic" -> cinematic = Boolean.parseBoolean(v);
             case "cinematic.target" -> cinematicTarget = CinematicTarget.valueOf(v.toUpperCase());
             case "mousecancel" -> mouseCancelPx = Math.max(0, Integer.parseInt(v));
@@ -226,6 +231,7 @@ public final class AutowalkConfig {
             case "shield" -> String.valueOf(autoShield);
             case "hunt" -> String.valueOf(hunt);
             case "parkour" -> String.valueOf(parkour);
+            case "paths" -> String.valueOf(takePaths);
             case "cinematic" -> String.valueOf(cinematic);
             case "cinematic.target" -> cinematicTarget.name().toLowerCase();
             case "mousecancel" -> String.valueOf(mouseCancelPx);

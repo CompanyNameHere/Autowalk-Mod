@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "client": [
     "XaeroGuiMapMixin",
-    "BaritoneWaterFallMixin"
+    "BaritoneWaterFallMixin",
+    "BaritoneRoadsMixin",
+    "BaritoneApiRoadsMixin"
   ],
   "injectors": {
     "defaultRequire": 0

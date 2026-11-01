@@ -31,10 +31,13 @@ public final class Pathfinder {
 
     private final WorldView world;
     private final int maxNodes;
+    /** Below 1 while roads are cheaper than ordinary ground: an estimate of 1 per block would overrate the road and A* would never try it. */
+    private final double hWeight;
 
     public Pathfinder(WorldView world, int maxNodes) {
         this.world = world;
         this.maxNodes = maxNodes;
+        this.hWeight = world.prefersRoads() ? RoadBlocks.HEURISTIC_WEIGHT : 1.0;
     }
 
     /** Safe to have the body (2 blocks tall) in this column at feet level y. */
@@ -105,7 +108,7 @@ public final class Pathfinder {
         Map<Pos, Double> best = new HashMap<>();
         Map<Pos, Pos> parent = new HashMap<>();
         best.put(start, 0.0);
-        open.add(new Node(start, 0, heuristic(start, goal)));
+        open.add(new Node(start, 0, hWeight * heuristic(start, goal)));
         Pos closest = null;
         double closestScore = Double.MAX_VALUE;
         int expanded = 0;
@@ -133,7 +136,7 @@ public final class Pathfinder {
                 if (g < best.getOrDefault(m.to, Double.MAX_VALUE)) {
                     best.put(m.to, g);
                     parent.put(m.to, p);
-                    open.add(new Node(m.to, g, g + heuristic(m.to, goal)));
+                    open.add(new Node(m.to, g, g + hWeight * heuristic(m.to, goal)));
                 }
             }
         }
@@ -211,14 +214,14 @@ public final class Pathfinder {
 
             // Walk on the level.
             if (standable(nx, p.y(), nz)) {
-                out.add(new Move(new Pos(nx, p.y(), nz), base + hazardPenalty(nx, p.y(), nz)));
+                out.add(new Move(new Pos(nx, p.y(), nz), base * world.floorFactor(nx, p.y() - 1, nz) + hazardPenalty(nx, p.y(), nz)));
                 continue;
             }
             if (diagonal) continue;
 
             // Step up one: needs a 3-high column at the origin (head clearance) and a 2-high gap at the target.
             if (world.at(p.x(), p.y() + 2, p.z()).passable() && standable(nx, p.y() + 1, nz)) {
-                out.add(new Move(new Pos(nx, p.y() + 1, nz), base + 0.5 + hazardPenalty(nx, p.y() + 1, nz)));
+                out.add(new Move(new Pos(nx, p.y() + 1, nz), base * world.floorFactor(nx, p.y(), nz) + 0.5 + hazardPenalty(nx, p.y() + 1, nz)));
                 continue;
             }
 

@@ -26,6 +26,7 @@ public final class McWorldView implements WorldView {
     private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
     private long lastChunk = Long.MIN_VALUE;
     private ChunkAccess lastChunkAccess;
+    private boolean roads;
 
     public McWorldView(Level level) {
         this(level, BlockPos.ZERO);
@@ -34,6 +35,23 @@ public final class McWorldView implements WorldView {
     public McWorldView(Level level, BlockPos origin) {
         this.level = level;
         this.origin = origin;
+    }
+
+    /** "Take paths": steps onto roads and other crafted floors cost less ({@link McRoads}). */
+    public McWorldView preferRoads(boolean on) {
+        roads = on;
+        return this;
+    }
+
+    @Override
+    public boolean prefersRoads() {
+        return roads;
+    }
+
+    @Override
+    public double floorFactor(int x, int y, int z) {
+        if (!roads || at(x, y, z) == Cell.UNKNOWN) return 1.0; // at() also loads the chunk into lastChunkAccess
+        return McRoads.factor(lastChunkAccess.getBlockState(cursor.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z)));
     }
 
     @Override

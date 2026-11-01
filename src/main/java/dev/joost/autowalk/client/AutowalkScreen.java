@@ -414,6 +414,8 @@ public final class AutowalkScreen extends Screen {
                         v -> AutowalkConfig.saveFood = v),
                 toggle(AutowalkConfig.hunt, "Hunt for food", "When the food you carry runs low and no monster is near, it kills a cow, pig, sheep, chicken or rabbit close to the way and picks up the meat. Off by default: it never attacks animals unless you turn this on.",
                         v -> AutowalkConfig.hunt = v),
+                toggle(AutowalkConfig.takePaths, "Take paths", "Keeps to roads and paths people built (village streets, planks, cobblestone, bricks) where they lead roughly the right way, like a traveller would. Never a long way round just to stay on a road. Off by default.",
+                        v -> AutowalkConfig.takePaths = v),
                 toggle(AutowalkConfig.avoidMonsters, "Avoid monsters", "Plans the route around hostile creatures it can see (zombies, skeletons, creepers, spiders).",
                         v -> AutowalkConfig.avoidMonsters = v),
                 toggle(AutowalkConfig.keyCancel, "Keys stop walk", "Pressing a movement key (W, A, S, D) or sneak hands control back to you. Off: only the mouse, the Stop button or /autowalk stop end a walk.",
@@ -424,7 +426,7 @@ public final class AutowalkScreen extends Screen {
             travelMore = !travelMore;
             b.setMessage(Component.literal(travelMore ? "Fewer options" : "More options..."));
             repositionElements();
-        }).size(150, BTN).tooltip(Tooltip.create(Component.literal("When to eat, how long water must be for the boat, saving food, hunting, monsters, and what hands control back to you."))).build();
+        }).size(150, BTN).tooltip(Tooltip.create(Component.literal("When to eat, how long water must be for the boat, saving food, hunting, roads, monsters, and what hands control back to you."))).build();
         wide.add(toggleMore);
         return gridTab("Travel", this::travelNotes, () -> {
             var cells = new ArrayList<AbstractWidget>(List.of(basic));

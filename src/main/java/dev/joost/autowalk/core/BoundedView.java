@@ -20,4 +20,14 @@ public final class BoundedView implements WorldView {
         if (x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ) return Cell.SOLID; // the arena edge is a wall, not unexplored world
         return inner.at(x, y, z);
     }
+
+    @Override
+    public double floorFactor(int x, int y, int z) {
+        return inner.floorFactor(x, y, z);
+    }
+
+    @Override
+    public boolean prefersRoads() {
+        return inner.prefersRoads();
+    }
 }

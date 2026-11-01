@@ -38,7 +38,7 @@ for layer in "${layers[@]}"; do
     client)   task=runClientSelfTest ;;
     world)    task=runClientWorldTest ;;
   esac
-  ./gradlew --console=plain -q "$task" ${ROUTES:+-Pautowalk.routes=$ROUTES} ${DISTANCE:+-Pautowalk.distance=$DISTANCE} ${SEED:+-Pautowalk.seed=$SEED} ${CAMERA:+-Pautowalk.camera=$CAMERA} ${WOBBLE:+-Pautowalk.wobble=$WOBBLE} ${FOLLOW:+-Pautowalk.follow=$FOLLOW} ${BACKEND:+-Pautowalk.backend=$BACKEND} ${FAST:+-Pautowalk.fast=$FAST} ${PARKOUR:+-Pautowalk.parkour=$PARKOUR} ${CINEMATIC:+-Pautowalk.cinematic=$CINEMATIC} ${TARGET:+-Pautowalk.cinematic.target=$TARGET} ${SHOTS:+-Pautowalk.cinematic.shots=$SHOTS} ${HUDSHOT:+-Pautowalk.hudshot=$HUDSHOT} ${TIMEOUT:+-Pautowalk.timeout=$TIMEOUT} ${TICKRATE:+-Pautowalk.tickRate=$TICKRATE} > "build/logs/$layer.log" 2>&1
+  ./gradlew --console=plain -q "$task" ${ROUTES:+-Pautowalk.routes=$ROUTES} ${DISTANCE:+-Pautowalk.distance=$DISTANCE} ${SEED:+-Pautowalk.seed=$SEED} ${CAMERA:+-Pautowalk.camera=$CAMERA} ${WOBBLE:+-Pautowalk.wobble=$WOBBLE} ${FOLLOW:+-Pautowalk.follow=$FOLLOW} ${BACKEND:+-Pautowalk.backend=$BACKEND} ${FAST:+-Pautowalk.fast=$FAST} ${PARKOUR:+-Pautowalk.parkour=$PARKOUR} ${PATHS:+-Pautowalk.paths=$PATHS} ${CINEMATIC:+-Pautowalk.cinematic=$CINEMATIC} ${TARGET:+-Pautowalk.cinematic.target=$TARGET} ${SHOTS:+-Pautowalk.cinematic.shots=$SHOTS} ${HUDSHOT:+-Pautowalk.hudshot=$HUDSHOT} ${TIMEOUT:+-Pautowalk.timeout=$TIMEOUT} ${TICKRATE:+-Pautowalk.tickRate=$TICKRATE} > "build/logs/$layer.log" 2>&1
   grc=$?
   if [ ! -s "build/verify/$layer.jsonl" ]; then
     echo "[$layer] NO RESULTS (gradle exit $grc) - see build/logs/$layer.log"

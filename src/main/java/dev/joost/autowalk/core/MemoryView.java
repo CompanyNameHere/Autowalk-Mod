@@ -53,4 +53,14 @@ public final class MemoryView implements WorldView {
         int v = sec[idx];
         return v == 0 ? Cell.UNKNOWN : CELLS[v - 1];
     }
+
+    @Override
+    public double floorFactor(int x, int y, int z) {
+        return live.floorFactor(x, y, z);
+    }
+
+    @Override
+    public boolean prefersRoads() {
+        return live.prefersRoads();
+    }
 }
