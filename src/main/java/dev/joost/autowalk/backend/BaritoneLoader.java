@@ -9,11 +9,23 @@ import net.neoforged.fml.ModList;
 public final class BaritoneLoader {
     /** Baritone's mod id (sic: the jar really says "baritoe"). */
     public static final String MOD_ID = "baritoe";
+    private static Boolean apiAvailable;
 
     private BaritoneLoader() {}
 
     public static boolean available() {
-        return ModList.get().isLoaded(MOD_ID);
+        if (!ModList.get().isLoaded(MOD_ID)) return false;
+        if (apiAvailable == null) {
+            try {
+                // The official standalone build has the same mod id but obfuscates away this API.
+                Class.forName("baritone.api.BaritoneAPI", false, BaritoneLoader.class.getClassLoader());
+                apiAvailable = true;
+            } catch (ClassNotFoundException | LinkageError e) {
+                apiAvailable = false;
+                org.slf4j.LoggerFactory.getLogger("autowalk").warn("Baritone is installed without a compatible API; using the built-in pathfinder. Install the unoptimized NeoForge build for Baritone support.");
+            }
+        }
+        return apiAvailable;
     }
 
     /** The /autowalk setting ... subcommand. Only call when {@link #available()}. */

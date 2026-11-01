@@ -331,7 +331,6 @@ public final class CinematicCamera {
 
     @SubscribeEvent
     static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
-        active = false;
-        pose = null;
+        stop();
     }
 }

@@ -39,7 +39,7 @@ neoForge {
             jvmArguments.add '-XX:TieredStopAtLevel=1'
             systemProperty 'autowalk.selftest', 'true'
             systemProperty 'autowalk.mousecancel', '0'   // a hand resting on the mouse must not abort a test
-            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall'].each { k ->
+            ['camera', 'wobble', 'follow', 'debug', 'backend', 'cmdtest', 'cinematic', 'homestest', 'releasetest', 'featuretest', 'fast', 'maps', 'parkourtest', 'parkour.attempts', 'parkour.course', 'parkour', 'parkour.shortcuts', 'parkour.seed', 'parkour.length', 'parkour.goal', 'simcheck', 'parkour.turnrate', 'parkour.tpb', 'parkour.yawmargin', 'parkour.posmargin', 'parkour.planall'].each { k ->
                 if (project.hasProperty('autowalk.' + k)) systemProperty 'autowalk.' + k, project.property('autowalk.' + k)
             }
             systemProperty 'autowalk.verifyDir', layout.buildDirectory.dir('verify').get().asFile.path
@@ -113,6 +113,7 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
 }
 
 tasks.named('test') {
@@ -153,7 +154,7 @@ def prepareClientDir = { String name ->
 pauseOnLostFocus:false
 tutorialStep:none
 renderDistance:4
-simulationDistance:4
+simulationDistance:5
 maxFps:60
 fullscreen:true
 soundCategory_music:0.0
@@ -169,12 +170,57 @@ tasks.matching { it.name == 'runClientWorldTest' }.configureEach { dependsOn 'pr
 
 // Baritone is installed into each dev client's mods folder exactly as a player would install it.
 def stageBaritone = { String name ->
+    def variant = project.findProperty('autowalk.baritoneVariant') ?: 'unoptimized'
+    if (!(variant in ['unoptimized', 'api', 'standalone'])) throw new GradleException('Unknown Baritone variant: ' + variant)
+    ['unoptimized', 'api', 'standalone'].findAll { it != variant }.each {
+        delete "run/${name}/mods/baritone-${it}-neoforge-1.11.3.jar"
+    }
+    if (project.hasProperty('autowalk.noBaritone')) {
+        delete "run/${name}/mods/baritone-${variant}-neoforge-1.11.3.jar"
+        return
+    }
     copy {
-        from 'libs/baritone-unoptimized-neoforge-1.11.3.jar'
+        from "libs/baritone-${variant}-neoforge-1.11.3.jar"
         into "run/${name}/mods"
     }
-    delete "run/${name}/mods/baritone-standalone-neoforge-1.11.3.jar" // obfuscated: has no usable API
 }
+
+tasks.named('jar') {
+    from('LICENSE')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+tasks.register('verifyReleaseJar') {
+    group = 'verification'
+    description = 'Checks the actual distribution for metadata, license, Java version, and accidental bundled test/dependency files.'
+    dependsOn tasks.named('jar')
+    doLast {
+        def artifact = tasks.named('jar').get().archiveFile.get().asFile
+        new java.util.zip.ZipFile(artifact).withCloseable { zip ->
+            def names = zip.entries().toList()*.name
+            ['META-INF/neoforge.mods.toml', 'LICENSE', 'autowalk.mixins.json', 'autowalk.compat.mixins.json'].each {
+                if (!names.contains(it)) throw new GradleException("Missing ${it} in ${artifact.name}")
+            }
+            def unexpected = names.findAll { it.startsWith('dev/joost/autowalk/gametest/') || it.startsWith('dev/joost/autowalk/clienttest/') ||
+                    it.startsWith('dev/joost/autowalk/client/ReleaseChecks') || it.startsWith('data/autowalk/structure/') ||
+                    it.startsWith('baritone/') || it.startsWith('xaero/') || it.startsWith('journeymap/') || it.endsWith('.jar') }
+            if (!unexpected.empty) throw new GradleException("Unexpected files in release: ${unexpected}")
+            def metadata = zip.getInputStream(zip.getEntry('META-INF/neoforge.mods.toml')).getText('UTF-8')
+            if (metadata.contains('${')) throw new GradleException('Unexpanded release metadata')
+            if (!metadata.contains('versionRange="[' + minecraft_version + ']"')) throw new GradleException('Minecraft version must be exact')
+            names.findAll { it.endsWith('.class') }.each { name ->
+                zip.getInputStream(zip.getEntry(name)).withCloseable { stream ->
+                    def input = new DataInputStream(stream)
+                    input.readInt(); input.readUnsignedShort()
+                    if (input.readUnsignedShort() != 65) throw new GradleException("${name} is not Java 21 bytecode")
+                }
+            }
+            println "Verified ${artifact.name}: license, expanded metadata, Java 21, no test code or bundled dependencies"
+        }
+    }
+}
+tasks.named('check') { dependsOn 'verifyReleaseJar' }
 tasks.register('stageBaritone') {
     doLast { ['client', 'selftest', 'worldtest', 'play'].each { stageBaritone(it) } }
 }

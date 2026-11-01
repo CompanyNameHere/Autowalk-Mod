@@ -177,7 +177,7 @@ final class AutoShield {
         up = false;
         threat = null;
         mc.options.keyUse.setDown(false);
-        if (mc.player != null && mc.player.isUsingItem() && mc.player.getUsedItemHand() == InteractionHand.OFF_HAND) mc.gameMode.releaseUsingItem(mc.player);
+        if (mc.player != null && mc.gameMode != null && mc.player.isUsingItem() && mc.player.getUsedItemHand() == InteractionHand.OFF_HAND) mc.gameMode.releaseUsingItem(mc.player);
     }
 
     /**

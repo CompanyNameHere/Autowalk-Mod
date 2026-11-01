@@ -34,6 +34,7 @@ import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 @EventBusSubscriber(modid = Autowalk.MOD_ID, bus = EventBusSubscriber.Bus.MOD)
 public final class AutowalkGameTests {
     static final String LAYER = "gametest";
+    private static boolean reporting;
     /**
      * Neighbouring test arenas can share a chunk. A test that finishes early must not un-force a chunk another test is still
      * walking on, so forced chunks are reference-counted.
@@ -77,7 +78,6 @@ public final class AutowalkGameTests {
 
     @GameTestGenerator
     public static Collection<TestFunction> scenarios() {
-        VerifyReport.reset(LAYER);
         List<TestFunction> out = new ArrayList<>();
         for (Scenario s : Scenarios.selected()) {
             out.add(new TestFunction("autowalk", s.name(), template(s), s.timeoutTicks() + 40, 0L, true, h -> run(h, s)));
@@ -86,6 +86,11 @@ public final class AutowalkGameTests {
     }
 
     private static void run(GameTestHelper h, Scenario s) {
+        // Registration also runs in ordinary clients. Reset only when tests actually execute.
+        if (!reporting) {
+            VerifyReport.reset(LAYER);
+            reporting = true;
+        }
         // Keep the whole arena loaded; the planner's *view* of it is limited separately (LoadRadiusView).
         BlockPos o = h.absolutePos(BlockPos.ZERO);
         List<long[]> forced = new ArrayList<>();
