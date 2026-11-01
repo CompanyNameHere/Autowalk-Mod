@@ -275,7 +275,7 @@ Lesson: a jump taken 0.4 off centre landed in the berry bush beside the route (m
 ## HUD (walk readout, `client/EtaHud`)
 Two short right-aligned lines in the bottom-right corner, beside the hotbar: top = what is going on ("ETA 4:15"; "Finding the way" until moving, "Walking" until the pace
 is known; "Rowing" / "Eating" / "Sleeping" / "Fighting" in soft yellow while busy), bottom = distance (grey), then an XP-green hairline that fills with progress.
-Moves up above the status bars only if the corner is too narrow; 65% opacity while the movie camera films. Baritone's in-world route line and red goal pillar are OFF
+Moves up above the status bars only if the corner is too narrow; while the movie camera films: 80% opacity on a faint dark backing (light grey text vanished over sunlit grass). Baritone's in-world route line and red goal pillar are OFF
 by default (`AutowalkConfig.showRoute`, Camera tab "Show route line", `/autowalk route on|off`; always hidden while filming; synced in `AutowalkClient.clientTick`).
 Screenshots from the homes test: `eta_hud_start.png`, `eta_hud.png`, `eta_hud_s4.png`.
 
@@ -755,3 +755,9 @@ Routes prefer floors people built, so the walker keeps to village streets and pl
   North with paths off: straight over grass, never on the street; on: joins the street and follows it ~12-16 blocks to its end. Heuristic 0.8 (2 runs) was no clear
   improvement (16.9%, 42.6% via another street), so 0.9 stays (wider search costs planning time). Client layer 27/27 with it off and with `PATHS=true`.
 - Harness: world-test settle check now accepts 3 blocks (a dirt-path start slid the player 1-3 blocks and failed "never settled"), `-Pautowalk.structure=` ported from parkour-wild.
+- Second round: each walk opens with a 4-6 s `OVER_SHOULDER` shot while no route is known yet (a planted camera set up along the player's facing missed
+  the walker as it turned onto the route: 2 of 2 filmed walks opened on an empty bank). Places: the greyed "Walk there" says "Pick a place above" /
+  "No places saved yet". Advanced: its notes sit under the Developer mode row (they were cut off under the dev tools).
+- Auto-boat (place, break) and auto-bed (place, sleep, break) turn the view through the human aim and act once facing it (`AutowalkClient.aimAt`,
+  `aimAtAngles`; 2.5 deg for the boat on the water, 6-10 deg otherwise; acts anyway after ~2-4 s). They used to set the rotation in one frame.
+- Dedicated server: the GameTest server is one (NeoForge server dist) and loads the mod with its mixins without errors; joining servers was tested on Paper + GrimAC.

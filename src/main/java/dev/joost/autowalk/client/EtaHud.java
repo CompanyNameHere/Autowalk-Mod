@@ -61,12 +61,15 @@ public final class EtaHud {
      * {@code progress} >= 0 a hairline under it that fills as the walk goes on.
      */
     private static void line(GuiGraphics g, String head, String tail, int headRgb, double dy, double alpha, double progress) {
-        if (CinematicCamera.active()) alpha *= 0.65;
+        boolean filming = CinematicCamera.active();
+        if (filming) alpha *= 0.8;
         if (alpha <= 0.02) return;
         var font = Minecraft.getInstance().font;
         int w = Math.max(font.width(head), font.width(tail));
         int right = g.guiWidth() - 6, y = top(g, w) + (int) Math.round(dy);
         if (tail.isEmpty()) y += 11; // a single line (the result) sits on the bottom row
+        // while filming there is no hotbar to frame it and the light grey text vanished over sunlit grass and flowers: a faint dark backing
+        if (filming) g.fill(right - w - 4, y - 3, right + 3, y + (tail.isEmpty() ? 10 : progress >= 0 ? 24 : 21), withAlpha(0x000000, 0.4 * alpha));
         g.drawString(font, head, right - font.width(head), y, withAlpha(headRgb, alpha), true);
         if (!tail.isEmpty()) g.drawString(font, tail, right - font.width(tail), y + 11, withAlpha(0xAAAAAA, alpha), true);
         if (progress >= 0) {

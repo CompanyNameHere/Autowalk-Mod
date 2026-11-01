@@ -121,6 +121,8 @@ final class AutoBed {
     private static final class Trip {
         Phase phase = Phase.SETTLE;
         int ticks;
+        /** PLACE: the tick the bed was used (after turning to the spot), or -1. */
+        int usedAt = -1;
         boolean done, slept;
         String failure;
 
@@ -140,6 +142,7 @@ final class AutoBed {
 
         void go(Phase next) {
             phase = next;
+            usedAt = -1;
             ticks = 0;
             walk = Controls.NONE;
         }
@@ -231,17 +234,6 @@ final class AutoBed {
             }
         }
 
-        private void faceTowards(LocalPlayer p, Vec3 t) {
-            double dx = t.x - p.getX(), dy = t.y - p.getEyeY(), dz = t.z - p.getZ();
-            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
-            p.setYRot(yaw);
-            p.yRotO = yaw;
-            p.setYHeadRot(yaw);
-            p.setXRot(pitch);
-            p.xRotO = pitch;
-        }
-
         private void place(Minecraft mc, LocalPlayer p) {
             if (attempt >= spots.size()) {
                 fail("Couldn't put the bed down here");
@@ -253,11 +245,9 @@ final class AutoBed {
             // Bed faces the way the player faces: look along the direction (head goes that way), pitched down at the floor block.
             float yaw = (float) Math.toDegrees(Math.atan2(-sp[2], sp[3]));
             double dx = top.x - p.getX(), dy = top.y - p.getEyeY(), dz = top.z - p.getZ();
-            p.setYRot(yaw);
-            p.yRotO = yaw;
-            p.setYHeadRot(yaw);
-            p.setXRot((float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
-            if (ticks == 4) {
+            boolean aimed = AutowalkClient.aimAtAngles(p, yaw, (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))), 6f);
+            if (usedAt < 0 && ticks >= 4 && (aimed || ticks >= 40)) { // turned to it like a hand on a mouse first (at most 2 s)
+                usedAt = ticks;
                 if (!(p.getMainHandItem().getItem() instanceof BedItem) && !selectBed(mc, p)) {
                     fail("Bed is gone from the inventory");
                     return;
@@ -265,7 +255,7 @@ final class AutoBed {
                 BlockPos floorPos = f.below();
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(new Vec3(f.getX() + 0.5, f.getY(), f.getZ() + 0.5), Direction.UP, floorPos, false));
             }
-            if (ticks > 4 && bedAt(mc.level, f)) {
+            if (usedAt >= 0 && ticks > usedAt && bedAt(mc.level, f)) {
                 foot = f;
                 head = f.offset(sp[2], 0, sp[3]);
                 bedsBefore = bedCount(p); // (the placed bed is already out of the pack)
@@ -273,9 +263,10 @@ final class AutoBed {
                 go(Phase.SLEEP);
                 return;
             }
-            if (ticks > 14) {
+            if (usedAt >= 0 && ticks - usedAt > 10) {
                 attempt++;
                 ticks = 0;
+                usedAt = -1;
             }
         }
 
@@ -298,12 +289,12 @@ final class AutoBed {
                 return;
             }
             Vec3 c = Vec3.atCenterOf(foot);
-            if (ticks % 25 == 5) {
+            boolean facing = AutowalkClient.aimAt(p, c, 10f);
+            if (ticks % 25 == 5 && (facing || ticks > 60)) {
                 if (sleepTries++ >= 3) {
                     fail("Couldn't sleep (monsters near, or not allowed here)");
                     return;
                 }
-                faceTowards(p, c);
                 mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, new BlockHitResult(new Vec3(c.x, foot.getY() + 0.56, c.z), Direction.UP, foot, false));
             }
         }
@@ -321,7 +312,7 @@ final class AutoBed {
                 walk = new Controls((float) BoatPilot.yawTo(p.getX(), p.getZ(), c.x, c.z), true, p.horizontalCollision, false);
             } else {
                 walk = Controls.NONE;
-                faceTowards(p, c);
+                if (!AutowalkClient.aimAt(p, c, 10f) && ticks < 80) return; // look at it first, then dig
                 if (digTicks++ == 0) mc.gameMode.startDestroyBlock(target, Direction.UP);
                 else mc.gameMode.continueDestroyBlock(target, Direction.UP);
                 p.swing(InteractionHand.MAIN_HAND);

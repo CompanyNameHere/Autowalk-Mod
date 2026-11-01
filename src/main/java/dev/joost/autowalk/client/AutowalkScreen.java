@@ -204,6 +204,8 @@ public final class AutowalkScreen extends Screen {
         boolean sel = list.getSelected() != null;
         walk.active = sel;
         remove.active = sel;
+        // greyed out with no word why read as broken: say what to do (the subtitle that says it is replaced while a walk runs)
+        walk.setMessage(Component.literal(sel ? "Walk there" : list.children().isEmpty() ? "No places saved yet" : "Pick a place above"));
         if (stop != null) stop.active = AutowalkClient.session() != null;
     }
 
@@ -305,6 +307,11 @@ public final class AutowalkScreen extends Screen {
 
     /** As above, with cells that may change (the grid is refilled on every layout: {@link #repositionElements()}). */
     private PanelTab gridTab(String title, java.util.function.Supplier<List<Component>> notes, java.util.function.Supplier<AbstractWidget[]> cells) {
+        return gridTab(title, notes, cells, false);
+    }
+
+    /** {@code notesAfterFirst}: the footnotes go under the first row, not at the very end (a long list hid them below its bottom edge). */
+    private PanelTab gridTab(String title, java.util.function.Supplier<List<Component>> notes, java.util.function.Supplier<AbstractWidget[]> cells, boolean notesAfterFirst) {
         GridList grid = new GridList(minecraft);
         PanelTab tab = new PanelTab(title, r -> {
             int panel = panelWidth(r), left = (width - panel) / 2;
@@ -312,7 +319,7 @@ public final class AutowalkScreen extends Screen {
             int top = r.top() + (tall ? 18 : 2);
             grid.updateSizeAndPosition(panel, Math.max(30, r.bottom() - top), top);
             grid.setX(left);
-            grid.fill(panel >= 300 ? 2 : 1, cells.get(), notes.get());
+            grid.fill(panel >= 300 ? 2 : 1, cells.get(), notes.get(), notesAfterFirst);
         });
         tab.widgets.add(grid);
         return tab;
@@ -331,7 +338,7 @@ public final class AutowalkScreen extends Screen {
             return width - 14;
         }
 
-        void fill(int cols, AbstractWidget[] cells, List<Component> notes) {
+        void fill(int cols, AbstractWidget[] cells, List<Component> notes, boolean notesAfterFirst) {
             List<GridRow> rows = new ArrayList<>();
             List<AbstractWidget> row = new ArrayList<>();
             for (AbstractWidget w : cells) {
@@ -349,7 +356,8 @@ public final class AutowalkScreen extends Screen {
                 }
             }
             if (!row.isEmpty()) rows.add(new GridRow(row, null));
-            for (Component n : notes) rows.add(new GridRow(List.of(), n));
+            int at = notesAfterFirst ? Math.min(1, rows.size()) : rows.size();
+            for (Component n : notes) rows.add(at++, new GridRow(List.of(), n));
             replaceEntries(rows);
         }
     }
@@ -512,7 +520,7 @@ public final class AutowalkScreen extends Screen {
             cells.add(devToggle);
             if (AutowalkConfig.devMode) cells.addAll(List.of(devTools));
             return cells.toArray(AbstractWidget[]::new);
-        });
+        }, true);
     }
 
     private List<Component> advancedNotes() {

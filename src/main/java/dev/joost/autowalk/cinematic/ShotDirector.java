@@ -402,6 +402,11 @@ public final class ShotDirector {
         t0 = t;
         pois = s.friendly();
         wetShot = s.inWater() && rng.nextDouble() < UNDERWATER_CHANCE;
+        // The opening shot of a walk, before any route is known: a planted camera set up along the player's facing missed the walker as it
+        // turned onto the route (2 of 2 filmed walks opened on an empty river bank). Open over the shoulder for a few seconds instead; by the
+        // next cut the route is there to place cameras along.
+        boolean opener = cuts == 0 && forced == null && (s.route() == null || s.route().isEmpty());
+        if (opener) forced = ShotType.OVER_SHOULDER;
         // Sunrise / sunset: at most ONE sun shot per dawn and per dusk (tried at the early cuts of the window, until one is placed).
         if (forced == null && s.sun() != null && s.sunEvent() != sunDone && rng.nextDouble() < 0.6) forced = ShotType.FIXED_SUN;
         // Decide planted vs following FIRST, then search that family hard. (Drawing one shot at a time lets a hard-to-place
@@ -496,6 +501,7 @@ public final class ShotDirector {
         shotDuration = ((pick.fixed ? 16.0 : 10.0) + rng.nextDouble() * (pick.fixed ? 12.0 : 8.0)) * lengthScale * pick.durationFactor(); // slow, patient cutting
         if (!pick.fixed && pick != ShotType.ORBIT) shotDuration = Math.min(shotDuration, FOLLOW_MAX_S); // B-roll is short
         if (fallbackHeadCam) shotDuration = Math.max(MIN_SHOT_S, 5.0 + rng.nextDouble() * 2.0);
+        if (opener && pick == ShotType.OVER_SHOULDER) shotDuration = Math.max(MIN_SHOT_S, 4.0 + rng.nextDouble() * 2.0);
         fallbackHeadCam = false;
         orbitAngle = orbitAngleFor(headingS);
         orbitSpeed = (rng.nextBoolean() ? 1 : -1) * (0.07 + rng.nextDouble() * 0.05);

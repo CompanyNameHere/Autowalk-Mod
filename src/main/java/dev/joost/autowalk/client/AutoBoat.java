@@ -283,6 +283,8 @@ final class AutoBoat {
         final int surface;
         Phase phase = Phase.SETTLE, phaseReached = Phase.SETTLE;
         int ticks, total;
+        /** PLACE: the tick the boat was used (after turning to the water), or -1. */
+        int usedAt = -1;
         boolean done;
         String failure;
 
@@ -330,6 +332,7 @@ final class AutoBoat {
 
         void go(Phase next) {
             phase = next;
+            usedAt = -1;
             if (next.ordinal() > phaseReached.ordinal()) phaseReached = next;
             ticks = 0;
             walk = Controls.NONE;
@@ -463,20 +466,16 @@ final class AutoBoat {
             int[] spot = placeSpots.get(placeAttempt);
             // Look at the water surface in the middle of that block (the use packet carries this rotation to the server).
             double tx = spot[0] + 0.5, ty = surface + 0.85, tz = spot[1] + 0.5;
-            double dx = tx - p.getX(), dy = ty - p.getEyeY(), dz = tz - p.getZ();
-            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
-            p.setYRot(yaw);
-            p.setYHeadRot(yaw);
-            p.setXRot(pitch);
-            if (ticks == 3) {
+            boolean aimed = AutowalkClient.aimAt(p, new net.minecraft.world.phys.Vec3(tx, ty, tz), 2.5f);
+            if (usedAt < 0 && ticks >= 3 && (aimed || ticks >= 40)) { // once the view is on the water (a turn takes ~0.5 s), at most 2 s
+                usedAt = ticks;
                 if (!(p.getMainHandItem().getItem() instanceof BoatItem) && !selectBoat(mc, p)) {
                     fail("auto-boat: the boat is gone from the inventory");
                     return;
                 }
                 mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
             }
-            if (ticks > 3) {
+            if (usedAt >= 0 && ticks > usedAt) {
                 for (Boat b : mc.level.getEntitiesOfClass(Boat.class, p.getBoundingBox().inflate(6))) {
                     if (b.getPassengers().isEmpty() && b.tickCount < 60 && Math.hypot(b.getX() - tx, b.getZ() - tz) < 4.0) { // spawns where the aim hit the water: a bit short of the target at most
                         boat = b;
@@ -485,7 +484,7 @@ final class AutoBoat {
                     }
                 }
             }
-            if (ticks == 16 && AutowalkConfig.debug) { // say what the aim actually hit, to tell a blocked aim from a refused placement
+            if (usedAt >= 0 && ticks - usedAt == 13 && AutowalkConfig.debug) { // say what the aim actually hit, to tell a blocked aim from a refused placement
                 var eye = p.getEyePosition();
                 var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(eye, eye.add(p.getViewVector(1).scale(p.blockInteractionRange())),
                         net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.ANY, p));
@@ -493,9 +492,10 @@ final class AutoBoat {
                         spot[0], surface, spot[1], p.getX(), p.getY(), p.getZ(), p.isEyeInFluid(FluidTags.WATER) ? " (eyes under water)" : "",
                         hit.getType(), mc.level.getBlockState(hit.getBlockPos()).getBlock().getName().getString(), hit.getLocation()));
             }
-            if (ticks > 22) { // nothing appeared: try the next spot
+            if (usedAt >= 0 && ticks - usedAt > 19) { // nothing appeared: try the next spot
                 placeAttempt++;
                 ticks = 0;
+                usedAt = -1;
             }
         }
 
@@ -644,9 +644,9 @@ final class AutoBoat {
                 walk = toward(p, boat.getX(), boat.getZ());
             } else {
                 walk = Controls.NONE;
-                faceTowards(p, aimAt); // punch what we are looking at
+                boolean facing = AutowalkClient.aimAt(p, aimAt, 8f) || ticks > 80; // punch what we are looking at
                 // A fist does 1 damage = 10 boat damage; the boat heals 1 per (server) tick and breaks above 40: hit at full charge.
-                if (ticks - lastAttack >= 5 && p.getAttackStrengthScale(0.5f) >= 1f) { // as soon as the punch is fully charged
+                if (facing && ticks - lastAttack >= 5 && p.getAttackStrengthScale(0.5f) >= 1f) { // as soon as the punch is fully charged
                     lastAttack = ticks;
                     mc.gameMode.attack(p, boat);
                     p.swing(InteractionHand.MAIN_HAND);
@@ -658,17 +658,6 @@ final class AutoBoat {
                 failure = "auto-boat: could not break the boat to take it along";
                 done = true;
             }
-        }
-
-        private static void faceTowards(LocalPlayer p, net.minecraft.world.phys.Vec3 t) {
-            double dx = t.x - p.getX(), dy = t.y - p.getEyeY(), dz = t.z - p.getZ();
-            float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-            float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
-            p.setYRot(yaw);
-            p.yRotO = yaw;
-            p.setYHeadRot(yaw);
-            p.setXRot(pitch);
-            p.xRotO = pitch;
         }
 
         private static net.minecraft.world.phys.Vec3 nearest(net.minecraft.world.phys.AABB box, net.minecraft.world.phys.Vec3 v) {

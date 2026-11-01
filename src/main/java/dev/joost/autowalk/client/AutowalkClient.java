@@ -316,6 +316,35 @@ public final class AutowalkClient {
         lookOverrideTick = p.tickCount;
     }
 
+    /** As {@link #lookAt}, by angles (a bed is placed facing the way the player looks, not at a point). */
+    static void lookAtAngles(LocalPlayer p, float yaw, float pitch) {
+        lookOverride = new float[] {yaw, pitch};
+        lookOverrideTick = p.tickCount;
+    }
+
+    /**
+     * Face a point before using or hitting it (placing a boat or bed, sleeping, breaking them): turned like a hand on a mouse when the human
+     * look is on (true once the view has arrived within {@code tol} degrees), otherwise set at once. Setting the rotation directly snapped
+     * the view in one frame, which other players see and anticheats check.
+     */
+    static boolean aimAt(LocalPlayer p, net.minecraft.world.phys.Vec3 at, float tol) {
+        double dx = at.x - p.getX(), dy = at.y - p.getEyeY(), dz = at.z - p.getZ();
+        return aimAtAngles(p, (float) Math.toDegrees(Math.atan2(-dx, dz)), (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))), tol);
+    }
+
+    static boolean aimAtAngles(LocalPlayer p, float yaw, float pitch, float tol) {
+        if (!humanLook()) {
+            p.setYRot(yaw);
+            p.yRotO = yaw;
+            p.setYHeadRot(yaw);
+            p.setXRot(pitch);
+            p.xRotO = pitch;
+            return true;
+        }
+        lookAtAngles(p, yaw, pitch);
+        return facing(p, tol);
+    }
+
     /** Whether the view is close enough to where {@link #lookAt} asked (for blocking/hitting only once actually facing it). */
     static boolean facing(LocalPlayer p, float toleranceDeg) {
         return lookOverride != null && Math.abs(net.minecraft.util.Mth.wrapDegrees(p.getYRot() - lookOverride[0])) <= toleranceDeg
@@ -657,7 +686,8 @@ public final class AutowalkClient {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer p = mc.player;
         WalkSession s = session;
-        if (!AutowalkConfig.follow || s == null || p == null || mc.level == null || mc.isPaused() || mc.screen != null || ((AutoBoat.active() || AutoBed.active()) && !(AutoFight.active() && humanLook())) || ((AutoFight.active() || AutoShield.active()) && !humanLook())) {
+        boolean facingSomething = p != null && lookOverride != null && p.tickCount - lookOverrideTick <= 1 && humanLook(); // (the boat/bed aiming at what it uses)
+        if (!AutowalkConfig.follow || s == null || p == null || mc.level == null || mc.isPaused() || mc.screen != null || ((AutoBoat.active() || AutoBed.active()) && !facingSomething && !(AutoFight.active() && humanLook())) || ((AutoFight.active() || AutoShield.active()) && !humanLook())) {
             yawAim.reset();
             pitchAim.reset();
             mouseHand.reset();
